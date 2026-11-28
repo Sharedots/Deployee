@@ -1,0 +1,6 @@
+<!-- Derived from HttpServe (Apache-2.0). Modified for DePloyee. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/deployee_background" />
+    <item android:width="82dp" android:height="82dp" android:gravity="center"
+        android:drawable="@drawable/deployee_logo" />
+</layer-list>

@@ -1,0 +1,38 @@
+name: deployee
+description: Host static websites from your Android phone.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.9.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  path: ^1.9.0
+  mime: ^1.0.6
+  crypto: ^3.0.7
+  dartssh2: ^2.22.5
+  qr_flutter: ^4.1.0
+  url_launcher: ^6.3.0
+
+dev_dependencies:
+  flutter_lints: ^5.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - LICENSE
+    - NOTICE
+    - assets/brand/deployee_logo.png
+    - assets/fonts/Inter-OFL.txt
+    - assets/fonts/JetBrainsMono-OFL.txt
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter.ttf
+    - family: JetBrains Mono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono.ttf

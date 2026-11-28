@@ -1,0 +1,6 @@
+<resources>
+    <style name="LaunchTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowSplashScreenBackground">@color/deployee_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/deployee_logo</item>
+    </style>
+</resources>

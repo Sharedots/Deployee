@@ -1,0 +1,9 @@
+<!-- Derived from HttpServe (Apache-2.0). Modified for DePloyee. -->
+<resources>
+    <style name="LaunchTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+    </style>
+    <style name="NormalTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/deployee_background</item>
+    </style>
+</resources>

@@ -1,0 +1,14 @@
+DePloyee
+
+Includes modified source from HttpServe by Suryanarayan Renjith and contributors.
+Upstream repository: https://github.com/suryanarayanrenjith/HttpServe
+Upstream revision: 5fef33c
+License: Apache License, Version 2.0 (see LICENSE).
+
+Deployment concepts were informed by Coolify by coollabsio and contributors.
+Reference repository: https://github.com/coollabsio/coolify
+Reference revision: bf55cbcec
+License: Apache License, Version 2.0. Coolify source is not included in the APK.
+
+Inter and JetBrains Mono are distributed under the SIL Open Font License 1.1.
+Their license and copyright notices are included under assets/fonts.
