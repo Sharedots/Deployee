@@ -44,11 +44,21 @@ internal class HostRuntime(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val jobs = ConcurrentHashMap<String, AtomicBoolean>()
     private val credentials = Credentials(context)
+    private val runnerCredentials = Credentials(context, "secure_runner", "deployee-runner-session")
+    private val vmRuntime = VmRuntime(
+        context = context,
+        runnerCredentials = runnerCredentials,
+        onEnsureForeground = { main.post { ensureVmForeground() } },
+        onReleaseForeground = { main.post { releaseVmForeground() } },
+        onStateChanged = { status -> main.post { channel.invokeMethod("vmStateChanged", status) } },
+    )
     private val foregroundWaiters = mutableListOf<MethodChannel.Result>()
     private var foregroundRequested = false
     var activity = WeakReference<MainActivity>(null)
     var activeCount = 0
         private set
+    val vmActive: Boolean
+        get() = vmRuntime.isRunningOrBooting()
     var since = 0L
         private set
 
@@ -94,6 +104,11 @@ internal class HostRuntime(private val context: Context) {
                         credentials.write(call.arguments as String?)
                         result.success(null)
                     }
+                    "readRunnerPairing" -> result.success(runnerCredentials.read())
+                    "writeRunnerPairing" -> {
+                        runnerCredentials.write(call.arguments as String?)
+                        result.success(null)
+                    }
                     "metrics" -> result.success(metrics())
                     "batterySettings" -> {
                         val screen = activity.get() ?: error("No visible activity.")
@@ -120,6 +135,44 @@ internal class HostRuntime(private val context: Context) {
                         }, "Share site"))
                         result.success(null)
                     }
+                    "vmStatus" -> result.success(vmRuntime.status())
+                    "vmSetup" -> {
+                        val url = requireNotNull(call.argument<String>("manifestUrl"))
+                        vmRuntime.setupPayload(url) { outcome ->
+                            main.post {
+                                outcome.fold(
+                                    onSuccess = { result.success(it) },
+                                    onFailure = { err ->
+                                        val code = if (err is VmRuntime.LowStorageException) "low_storage" else "vm_setup"
+                                        result.error(code, err.message ?: "Runtime setup failed.", null)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    "vmCancelSetup" -> {
+                        vmRuntime.cancelSetup()
+                        result.success(null)
+                    }
+                    "vmStart" -> {
+                        val cores = call.argument<Int>("cpuCores") ?: VmRuntime.DEFAULT_CPU_CORES
+                        val memory = call.argument<Int>("memoryMib") ?: VmRuntime.DEFAULT_MEMORY_MIB
+                        vmRuntime.startVm(cores, memory) { outcome ->
+                            main.post {
+                                outcome.fold(
+                                    onSuccess = { result.success(it) },
+                                    onFailure = { err ->
+                                        result.error("vm_start", err.message ?: "Could not start Docker VM.", null)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    "vmStop" -> {
+                        vmRuntime.stopVm {
+                            main.post { result.success(vmRuntime.status()) }
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             } catch (_: Exception) {
@@ -135,9 +188,13 @@ internal class HostRuntime(private val context: Context) {
         val service = ServerForegroundService.running
         if (count == 0) {
             activeCount = 0
-            since = 0
             rejectForegroundWaiters()
-            service?.finishHosting()
+            if (!vmActive) {
+                since = 0
+                service?.finishHosting()
+            } else {
+                service?.refresh()
+            }
             result.success(null)
             return
         }
@@ -151,9 +208,32 @@ internal class HostRuntime(private val context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, ServerForegroundService::class.java))
             foregroundRequested = true
         }
-        if (activeCount == 0) since = System.currentTimeMillis()
+        if (activeCount == 0 && since == 0L) since = System.currentTimeMillis()
         activeCount = count
         foregroundWaiters.add(result)
+    }
+
+    private fun ensureVmForeground() {
+        val service = ServerForegroundService.running
+        if (since == 0L) since = System.currentTimeMillis()
+        if (service != null) {
+            service.refresh()
+            return
+        }
+        if (!foregroundRequested) {
+            ContextCompat.startForegroundService(context, Intent(context, ServerForegroundService::class.java))
+            foregroundRequested = true
+        }
+    }
+
+    private fun releaseVmForeground() {
+        val service = ServerForegroundService.running
+        if (activeCount == 0 && !vmActive) {
+            since = 0
+            service?.finishHosting()
+        } else {
+            service?.refresh()
+        }
     }
 
     fun foregroundReady() {
@@ -172,10 +252,16 @@ internal class HostRuntime(private val context: Context) {
     fun foregroundInterrupted() {
         foregroundRequested = false
         rejectForegroundWaiters()
+        if (vmActive) vmRuntime.stopVm()
         if (activeCount == 0) return
         activeCount = 0
         since = 0
         stopRequested()
+    }
+
+    fun stopAllFromNotification() {
+        if (vmActive) vmRuntime.stopVm()
+        if (activeCount > 0) stopRequested()
     }
 
     fun stopRequested() = channel.invokeMethod("stopHosting", null)
@@ -266,9 +352,12 @@ internal class HostRuntime(private val context: Context) {
     }
 }
 
-private class Credentials(context: Context) {
-    private val prefs = context.getSharedPreferences("secure_session", Context.MODE_PRIVATE)
-    private val alias = "deployee-github-session"
+internal class Credentials(
+    context: Context,
+    preferences: String = "secure_session",
+    private val alias: String = "deployee-github-session",
+) {
+    private val prefs = context.getSharedPreferences(preferences, Context.MODE_PRIVATE)
     private fun cipher() = Cipher.getInstance("AES/GCM/NoPadding")
 
     private fun key(create: Boolean): SecretKey? {

@@ -1,4 +1,3 @@
-/* Derived from HttpServe (Apache-2.0). Modified for DePloyee. */
 package com.deployee.app
 
 import android.app.Notification
@@ -48,14 +47,14 @@ class ServerForegroundService : Service() {
         val host = HostRuntime.get(this)
         try {
             refresh()
-            if (host.activeCount == 0) {
+            if (host.activeCount == 0 && !host.vmActive) {
                 host.foregroundReady()
                 finishHosting()
             } else {
                 acquireLocks()
                 watchNetwork()
                 host.foregroundReady()
-                if (intent?.action == ACTION_STOP) host.stopRequested()
+                if (intent?.action == ACTION_STOP) host.stopAllFromNotification()
             }
         } catch (_: RuntimeException) {
             host.foregroundInterrupted()
@@ -67,7 +66,13 @@ class ServerForegroundService : Service() {
     fun refresh() {
         val host = HostRuntime.get(this)
         val count = host.activeCount
-        val display = if (count == 1) "1 site session" else "$count site sessions"
+        val vm = host.vmActive
+        val display = when {
+            count > 0 && vm -> (if (count == 1) "1 site session" else "$count site sessions") + " • Docker VM"
+            vm -> "Docker VM running"
+            count == 1 -> "1 site session"
+            else -> "$count site sessions"
+        }
         startForeground(NOTIFICATION, notification(display, host.since))
     }
 
