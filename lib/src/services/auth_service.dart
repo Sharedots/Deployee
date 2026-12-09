@@ -1,4 +1,3 @@
-// Derived from HttpServe (Apache-2.0). Modified for DePloyee.
 import 'dart:convert';
 import 'dart:isolate';
 import 'dart:math';

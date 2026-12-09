@@ -1,4 +1,3 @@
-/* Derived from HttpServe (Apache-2.0). Modified for DePloyee. */
 package com.deployee.app
 
 import android.Manifest

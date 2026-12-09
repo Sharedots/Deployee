@@ -1,4 +1,3 @@
-// Derived from HttpServe (Apache-2.0). Modified for DePloyee.
 plugins {
     id("com.android.application")
     id("kotlin-android")

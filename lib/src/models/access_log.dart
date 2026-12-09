@@ -1,4 +1,3 @@
-// Derived from HttpServe (Apache-2.0). Modified for DePloyee.
 /// One served request, as shown in the live log console.
 class AccessLogEntry {
   final int id;

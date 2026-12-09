@@ -1,14 +1,14 @@
 DePloyee
 
-Includes modified source from HttpServe by Suryanarayan Renjith and contributors.
-Upstream repository: https://github.com/suryanarayanrenjith/HttpServe
-Upstream revision: 5fef33c
-License: Apache License, Version 2.0 (see LICENSE).
+Licensed under the Apache License, Version 2.0 (see LICENSE).
 
-Deployment concepts were informed by Coolify by coollabsio and contributors.
-Reference repository: https://github.com/coollabsio/coolify
-Reference revision: bf55cbcec
-License: Apache License, Version 2.0. Coolify source is not included in the APK.
+DePloyee's on-device Docker setup uses the embedded headless QEMU ARM64
+runtime (built from pinned sources via tool/qemu-android/Dockerfile):
+- QEMU 9.2.1 (aarch64-softmmu): GPL-2.0-only / GPL-2.0-or-later, executed in a
+  separate OS process.
+- GLib 2.82.4: LGPL-2.1-or-later.
+- libslirp 4.8.0 and PCRE2 10.44: BSD-3-Clause.
+- pixman 0.44.2 and libffi 3.4.6: MIT.
 
 Inter and JetBrains Mono are distributed under the SIL Open Font License 1.1.
 Their license and copyright notices are included under assets/fonts.
