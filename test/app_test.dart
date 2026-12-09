@@ -52,6 +52,8 @@ void main() {
       await tester.tap(find.text('New deployment'));
       await tester.pumpAndSettle();
       expect(find.text('Public repository URL'), findsOneWidget);
+      await tester.drag(find.byType(ListView).first, const Offset(0, -260));
+      await tester.pumpAndSettle();
       expect(find.text('Continue with GitHub'), findsOneWidget);
     },
   );
@@ -75,6 +77,65 @@ void main() {
     expect(find.text('https://github.com/test/site'), findsOneWidget);
   });
 
+  testWidgets('opens native runner pairing and validates the runner address', (
+    tester,
+  ) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(HostPlatform.channel, (call) async {
+      if (call.method == 'vmStatus') {
+        return {
+          'supported': true,
+          'arch': 'arm64-v8a',
+          'qemuBinaryReady': true,
+          'kvmAvailable': false,
+          'payloadInstalled': false,
+          'availableStorageBytes': 4 * 1024 * 1024 * 1024,
+          'state': 'stopped',
+          'stage': 'Stopped',
+          'downloadBytes': 160 * 1024 * 1024,
+          'downloadedBytes': 0,
+          'requiredStorageBytes': 1200 * 1024 * 1024,
+          'managementPort': 9731,
+          'workloadPort': 18080,
+          'killedUnexpectedly': false,
+        };
+      }
+      if (call.method == 'readRunnerPairing') return null;
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(HostPlatform.channel, null),
+    );
+    await tester.pumpWidget(DePloyeeApp(engine));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Deploy'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Backend deployments'));
+    await tester.pumpAndSettle();
+    expect(find.text('Where should Docker run?'), findsOneWidget);
+    expect(find.text('On-device Docker'), findsOneWidget);
+    expect(find.text('Set up Docker on this phone'), findsOneWidget);
+    await tester.tap(find.text('Manual runner pairing'));
+    await tester.pumpAndSettle();
+    expect(find.text('Certificate fingerprint'), findsOneWidget);
+    await tester.tap(find.text('Remote host'));
+    await tester.pumpAndSettle();
+    expect(find.text('On-device Docker'), findsNothing);
+    expect(find.text('Certificate fingerprint'), findsNothing);
+    await tester.enterText(
+      find.byType(TextField).first,
+      'http://runner.example.com',
+    );
+    await tester.tap(find.text('Connect runner'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter an HTTPS runner address.'), findsOneWidget);
+    await tester.tap(find.text('This phone'));
+    await tester.pumpAndSettle();
+    expect(find.text('On-device Docker'), findsOneWidget);
+    expect(find.text('Enter an HTTPS runner address.'), findsNothing);
+  });
+
   testWidgets('keeps compact layouts usable with larger fonts', (tester) async {
     tester.view.physicalSize = const Size(360, 780);
     tester.view.devicePixelRatio = 1;
@@ -90,6 +151,7 @@ void main() {
     await tester.tap(find.text('Deploy'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    await tester.scrollUntilVisible(find.text('Public repository URL'), 100);
     expect(find.text('Public repository URL'), findsOneWidget);
   });
 

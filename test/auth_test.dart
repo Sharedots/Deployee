@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:deployee/src/deploy/github.dart';
 import 'package:deployee/src/deploy/platform.dart';
@@ -16,6 +17,7 @@ class MemoryPlatform extends HostPlatform {
 class AuthGitHub extends GitHubService {
   final calls = <Map<String, String>>[];
   Future<Json> Function()? next;
+  Future<Json> Function()? nextProfile;
   List<String?> userTokens = [];
 
   @override
@@ -31,6 +33,7 @@ class AuthGitHub extends GitHubService {
     Map<String, String>? query,
   }) async {
     userTokens.add(token);
+    if (nextProfile case final load?) return load();
     return {'login': 'tester'};
   }
 }
@@ -102,6 +105,50 @@ void main() {
     expect(platform.data, isNull);
     expect(auth.profile, isNull);
   });
+
+  test('retries a dropped approval poll and a profile timeout', () async {
+    github.next = () async {
+      if (github.calls.length == 1) throw const SocketException('offline');
+      return {'access_token': 'access'};
+    };
+    github.nextProfile = () async {
+      if (github.userTokens.length == 1) throw TimeoutException('offline');
+      return {'login': 'tester'};
+    };
+    await auth.authorize('Iv1client0000', DeviceCode(code()), () => false);
+    expect(github.calls, hasLength(2));
+    expect(github.userTokens, ['access', 'access']);
+    expect(auth.profile?['login'], 'tester');
+    expect((jsonDecode(platform.data!) as Map)['token'], 'access');
+  });
+
+  test(
+    'pauses approval requests until the app returns to foreground',
+    () async {
+      var visible = true;
+      var skipped = 0;
+      github.next = () async {
+        if (github.calls.length == 1) {
+          visible = false;
+          throw const SocketException('background connection interrupted');
+        }
+        expect(visible, isTrue);
+        return {'access_token': 'access'};
+      };
+      await auth.authorize(
+        'Iv1client0000',
+        DeviceCode(code()),
+        () => false,
+        canPoll: () {
+          if (!visible && ++skipped == 3) visible = true;
+          return visible;
+        },
+      );
+      expect(skipped, 3);
+      expect(github.calls, hasLength(2));
+      expect(auth.profile?['login'], 'tester');
+    },
+  );
 
   test(
     'concurrent calls share one refresh and persist the rotated tokens',
