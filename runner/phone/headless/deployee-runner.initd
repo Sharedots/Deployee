@@ -1,0 +1,40 @@
+#!/sbin/openrc-run
+
+name="deployee-runner"
+description="DePloyee managed Docker runner API and workload proxy"
+command="/usr/bin/python3"
+command_args="-m runner.mobile_api --projects-dir /var/lib/deployee/projects --state /var/lib/deployee/runner --port 9731 --workload-port 18080 --phone-tls /var/lib/deployee/runner/phone-cert.pem /var/lib/deployee/runner/phone-key.pem"
+command_background="yes"
+directory="/opt/deployee"
+pidfile="/run/deployee-runner.pid"
+output_log="/var/log/deployee-runner.log"
+error_log="/var/log/deployee-runner.log"
+
+depend() {
+    need net docker
+    after docker
+}
+
+start_pre() {
+    umask 077
+    mkdir -p /var/lib/deployee/runner /var/lib/deployee/projects
+    cert="/var/lib/deployee/runner/phone-cert.pem"
+    key="/var/lib/deployee/runner/phone-key.pem"
+    if [ ! -f "$cert" ] || [ ! -f "$key" ]; then
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+            -noenc -days 365 -subj '/CN=DePloyee Phone Runner' \
+            -addext 'subjectAltName=IP:127.0.0.1' -keyout "$key" -out "$cert"
+    fi
+}
+
+start_post() {
+    i=0
+    while [ "$i" -lt 30 ]; do
+        if [ -s /var/lib/deployee/runner/bootstrap.json ]; then
+            printf '\nDEPLOYEE_BOOTSTRAP:%s\n' "$(cat /var/lib/deployee/runner/bootstrap.json)" > /dev/console 2>/dev/null || true
+            return 0
+        fi
+        i=$((i + 1))
+        sleep 1
+    done
+}

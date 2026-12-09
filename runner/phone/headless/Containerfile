@@ -1,0 +1,47 @@
+# Build the ARM64 guest with its native packages, then create its disk on the build host.
+FROM alpine:3.23 AS guest
+ARG ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine
+RUN cp /etc/apk/repositories /tmp/alpine-repositories \
+    && printf '%s/v3.23/main\n%s/v3.23/community\n' "$ALPINE_MIRROR" "$ALPINE_MIRROR" > /etc/apk/repositories \
+    && apk add --no-cache alpine-base ca-certificates docker docker-cli-buildx \
+       e2fsprogs git ifupdown-ng linux-virt openssl python3 \
+    && mv /tmp/alpine-repositories /etc/apk/repositories
+COPY runner/deployee_runner.py runner/mobile_api.py /opt/deployee/runner/
+COPY runner/phone/start.sh /opt/deployee/runner/phone/
+COPY --chmod=755 runner/phone/headless/guest-runner.sh /usr/local/bin/deployee-runner
+COPY --chmod=755 runner/phone/headless/deployee-runner.initd /etc/init.d/deployee-runner
+RUN printf '/dev/vda / ext4 defaults 0 1\n' > /etc/fstab \
+    && printf 'deployee\n' > /etc/hostname \
+    && printf 'auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet dhcp\n' > /etc/network/interfaces \
+    && mkdir -p /etc/udhcpc \
+    && printf 'RESOLV_CONF="no"\n' > /etc/udhcpc/udhcpc.conf \
+    && sed -i '/^tty[1-6]:/d' /etc/inittab \
+    && printf '\nttyAMA0::respawn:/sbin/getty -n -l /bin/sh 115200 ttyAMA0 vt100\n' >> /etc/inittab \
+    && rc-update add devfs sysinit \
+    && rc-update add procfs sysinit \
+    && rc-update add sysfs sysinit \
+    && rc-update add bootmisc boot \
+    && rc-update add hostname boot \
+    && rc-update add networking boot \
+    && rc-update add docker default \
+    && rc-update add deployee-runner default \
+    && mkinitfs -F 'base ext4 virtio' -o /boot/deployee-initramfs "$(basename /lib/modules/*)"
+
+FROM --platform=$BUILDPLATFORM alpine:3.23 AS pack
+ARG ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine
+RUN printf '%s/v3.23/main\n%s/v3.23/community\n' "$ALPINE_MIRROR" "$ALPINE_MIRROR" > /etc/apk/repositories \
+    && apk add --no-cache e2fsprogs qemu-img
+COPY --from=guest / /guest/
+RUN printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /guest/etc/resolv.conf \
+    && mkdir /output \
+    && cp /guest/boot/vmlinuz-virt /output/kernel \
+    && cp /guest/boot/deployee-initramfs /output/initramfs \
+    && rm -r /guest/boot \
+    && truncate -s 6G /root.raw \
+    && mkfs.ext4 -q -F -d /guest /root.raw \
+    && qemu-img convert -c -f raw -O qcow2 /root.raw /output/root.qcow2 \
+    && cd /output \
+    && sha256sum kernel initramfs root.qcow2 > SHA256SUMS
+
+FROM scratch AS runtime
+COPY --from=pack /output/ /
