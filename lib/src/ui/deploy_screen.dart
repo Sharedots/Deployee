@@ -124,9 +124,24 @@ class _DeployScreenState extends State<_DeployScreen> {
         children: [
           const _Heading(
             'New deployment',
-            'Choose a GitHub repository to host from this phone.',
+            'Host a static site on this phone or deploy a backend to your runner.',
           ),
           const SizedBox(height: 20),
+          _Panel(
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.dns_outlined, color: _accent),
+              title: const Text('Backend deployments'),
+              subtitle: const Text('Configure and manage your Docker runner'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => _BackendScreen(engine: engine),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
           _Panel(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -354,17 +369,22 @@ class _ConfigureState extends State<_Configure> {
   var _page = 1;
   var _more = true,
       _loading = false,
+      _detecting = false,
       _lan = false,
       _public = true,
       _submitting = false;
   bool? _spa;
   String? _error;
+  String? _commitSha;
+  String _deployKind = 'static';
+  String _detectReason = 'Checking repository…';
 
   @override
   void initState() {
     super.initState();
     _branches.add(branch);
     unawaited(_loadBranches());
+    unawaited(_inspectCommit());
   }
 
   @override
@@ -401,6 +421,57 @@ class _ConfigureState extends State<_Configure> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _inspectCommit() async {
+    final selectedBranch = branch;
+    setState(() {
+      _detecting = true;
+      _commitSha = null;
+      _detectReason = 'Resolving exact commit…';
+    });
+    try {
+      final auth = widget.engine.auth;
+      final token = widget.repo.private ? await auth.currentToken() : null;
+      final sha = await widget.engine.github.commit(
+        widget.repo.fullName,
+        selectedBranch,
+        token,
+      );
+      final detected = await widget.engine.github.detectDeploymentKind(
+        widget.repo.fullName,
+        sha,
+        token,
+      );
+      if (!mounted || branch != selectedBranch) return;
+      setState(() {
+        _commitSha = sha;
+        _deployKind = detected.kind;
+        _detectReason = detected.reason;
+      });
+    } catch (_) {
+      if (!mounted || branch != selectedBranch) return;
+      setState(() {
+        _detectReason = 'Static hosting (offline or rate-limited preview)';
+      });
+    } finally {
+      if (mounted && branch == selectedBranch) {
+        setState(() => _detecting = false);
+      }
+    }
+  }
+
+  Future<void> _openBackend() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _BackendScreen(
+          engine: widget.engine,
+          initialRepo: widget.repo,
+          initialBranch: branch,
+          initialCommit: _commitSha,
+        ),
+      ),
+    );
   }
 
   Future<void> _submit() async {
@@ -495,7 +566,10 @@ class _ConfigureState extends State<_Configure> {
                         )
                         .toList(),
                     onChanged: (value) {
-                      if (value != null) setState(() => branch = value);
+                      if (value != null && value != branch) {
+                        setState(() => branch = value);
+                        unawaited(_inspectCommit());
+                      }
                     },
                     decoration: const InputDecoration(labelText: 'Branch'),
                   ),
@@ -511,8 +585,32 @@ class _ConfigureState extends State<_Configure> {
                     ),
                   if (_error != null)
                     Text(_error!, style: const TextStyle(color: _amber)),
-                  const SizedBox(height: 10),
-                  TextFormField(
+                  const SizedBox(height: 12),
+                  const _Section('Deployment type'),
+                  const SizedBox(height: 6),
+                  Text(
+                    _commitSha == null
+                        ? _detectReason
+                        : '$_detectReason · Commit ${_commitSha!.substring(0, 8)}',
+                    style: _mono.copyWith(color: _muted, fontSize: 12),
+                  ),
+                  if (_detecting) const LinearProgressIndicator(),
+                  const SizedBox(height: 8),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'static', label: Text('Static site')),
+                      ButtonSegment(
+                        value: 'backend',
+                        label: Text('Docker backend'),
+                      ),
+                    ],
+                    selected: {_deployKind},
+                    onSelectionChanged: (selection) =>
+                        setState(() => _deployKind = selection.single),
+                  ),
+                  if (_deployKind == 'static') ...[
+                    const SizedBox(height: 10),
+                    TextFormField(
                     controller: _root,
                     autocorrect: false,
                     decoration: const InputDecoration(
@@ -545,54 +643,64 @@ class _ConfigureState extends State<_Configure> {
                       labelText: 'SPA fallback',
                     ),
                   ),
+                  ],
                 ],
               ),
             ),
-            const SizedBox(height: 12),
-            _Panel(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const _Section('Network'),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _port,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: const InputDecoration(
-                      labelText: 'Local port',
-                      hintText: 'Automatic',
+            if (_deployKind == 'static') ...[
+              const SizedBox(height: 12),
+              _Panel(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const _Section('Network'),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _port,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: const InputDecoration(
+                        labelText: 'Local port',
+                        hintText: 'Automatic',
+                      ),
+                      validator: (value) {
+                        if (value == null || value.isEmpty) return null;
+                        final port = int.tryParse(value);
+                        return port != null && port >= 1024 && port <= 65535
+                            ? null
+                            : 'Choose a port from 1024 to 65535.';
+                      },
                     ),
-                    validator: (value) {
-                      if (value == null || value.isEmpty) return null;
-                      final port = int.tryParse(value);
-                      return port != null && port >= 1024 && port <= 65535
-                          ? null
-                          : 'Choose a port from 1024 to 65535.';
-                    },
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: _public,
-                    onChanged: (value) => setState(() => _public = value),
-                    title: const Text('Public HTTPS'),
-                    subtitle: const Text('Pinggy · temporary URL'),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: _lan,
-                    onChanged: (value) => setState(() => _lan = value),
-                    title: const Text('Local network access'),
-                  ),
-                ],
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: _public,
+                      onChanged: (value) => setState(() => _public = value),
+                      title: const Text('Public HTTPS'),
+                      subtitle: const Text('Pinggy · temporary URL'),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: _lan,
+                      onChanged: (value) => setState(() => _lan = value),
+                      title: const Text('Local network access'),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 17),
-            FilledButton.icon(
-              onPressed: _submitting ? null : _submit,
-              icon: const Icon(Icons.arrow_upward),
-              label: const Text('Deploy'),
-            ),
+              const SizedBox(height: 17),
+              FilledButton.icon(
+                onPressed: _submitting ? null : _submit,
+                icon: const Icon(Icons.arrow_upward),
+                label: const Text('Deploy'),
+              ),
+            ] else ...[
+              const SizedBox(height: 17),
+              FilledButton.icon(
+                onPressed: _detecting ? null : _openBackend,
+                icon: const Icon(Icons.dns_outlined),
+                label: const Text('Continue to Docker deploy'),
+              ),
+            ],
           ],
         ),
       ),
@@ -637,11 +745,16 @@ class _GitHubSetupState extends State<_GitHubSetup> {
         id,
         code,
         () => !mounted || generation != _generation,
+        canPoll: () =>
+            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
       );
       if (mounted && generation == _generation) Navigator.of(context).pop(true);
     } catch (error) {
       if (mounted && generation == _generation) {
-        setState(() => _error = DeploymentEngine.friendlyError(error));
+        setState(() {
+          _code = null;
+          _error = DeploymentEngine.friendlyError(error);
+        });
       }
     } finally {
       if (mounted && generation == _generation) {

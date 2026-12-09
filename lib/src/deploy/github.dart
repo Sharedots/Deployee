@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
+
 import 'platform.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -213,6 +215,51 @@ class GitHubService {
     return sha;
   }
 
+  Future<({String kind, String reason})> detectDeploymentKind(
+    String name,
+    String sha,
+    String? token,
+  ) async {
+    try {
+      final result =
+          await api(
+                ['repos', ...name.split('/'), 'contents'],
+                token: token,
+                query: {'ref': sha},
+              )
+              as List;
+      final names = result
+          .whereType<Json>()
+          .map((e) => e['name'] as String?)
+          .whereType<String>()
+          .toSet();
+      if (names.contains('Dockerfile')) {
+        return (kind: 'backend', reason: 'Detected Dockerfile');
+      }
+      if (names.contains('Containerfile')) {
+        return (kind: 'backend', reason: 'Detected Containerfile');
+      }
+      if (names.contains('index.html') &&
+          !names.contains('requirements.txt') &&
+          !names.contains('pyproject.toml')) {
+        return (kind: 'static', reason: 'Detected index.html');
+      }
+      if (names.contains('requirements.txt')) {
+        return (kind: 'backend', reason: 'Detected requirements.txt');
+      }
+      if (names.contains('pyproject.toml')) {
+        return (kind: 'backend', reason: 'Detected pyproject.toml');
+      }
+      if (names.contains('package.json')) {
+        // Default package.json without Dockerfile to static if build output/framework, or backend if server
+        return (kind: 'static', reason: 'Detected package.json');
+      }
+      return (kind: 'static', reason: 'Default static hosting');
+    } catch (_) {
+      return (kind: 'static', reason: 'Static hosting');
+    }
+  }
+
   Future<void> download(
     String name,
     String sha,
@@ -325,7 +372,14 @@ class AuthenticationService {
     if (!RegExp(r'^[A-Za-z0-9_]{10,80}$').hasMatch(id)) {
       throw const GitHubFailure('Enter your registered GitHub App client ID.');
     }
-    final result = await github.device('/login/device/code', {'client_id': id});
+    final Json result;
+    try {
+      result = await github.device('/login/device/code', {'client_id': id});
+    } on SocketException {
+      throw const GitHubFailure('Could not reach GitHub to start sign-in.');
+    } on TimeoutException {
+      throw const GitHubFailure('GitHub took too long to start sign-in.');
+    }
     if (result['error'] != null) {
       throw const GitHubFailure(
         'GitHub rejected the device request. Check the client ID and Enable Device Flow.',
@@ -337,17 +391,44 @@ class AuthenticationService {
   Future<void> authorize(
     String id,
     DeviceCode code,
-    bool Function() cancelled,
-  ) async {
+    bool Function() cancelled, {
+    bool Function()? canPoll,
+  }) async {
     var interval = Duration(seconds: code.interval);
+    var connectionFailures = 0;
     while (DateTime.now().isBefore(code.expires)) {
-      await Future<void>.delayed(interval);
-      if (cancelled() || DateTime.now().isAfter(code.expires)) break;
-      final result = await github.device('/login/oauth/access_token', {
-        'client_id': id,
-        'device_code': code.value,
-        'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
-      });
+      final delay = connectionFailures == 0
+          ? interval
+          : interval + Duration(seconds: 1 << (connectionFailures - 1));
+      await Future<void>.delayed(delay);
+      if (cancelled()) return;
+      if (!DateTime.now().isBefore(code.expires)) break;
+      if (canPoll?.call() == false) continue;
+      final Json result;
+      try {
+        result = await github.device('/login/oauth/access_token', {
+          'client_id': id,
+          'device_code': code.value,
+          'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
+        });
+        connectionFailures = 0;
+      } catch (error) {
+        if (error is! SocketException && error is! TimeoutException) rethrow;
+        if (cancelled()) return;
+        if (kDebugMode) {
+          final errno = error is SocketException
+              ? error.osError?.errorCode
+              : null;
+          debugPrint(
+            'GitHub sign-in: approval request ${error.runtimeType}, errno=$errno.',
+          );
+        }
+        if (canPoll?.call() == false) continue;
+        if (++connectionFailures < 3) continue;
+        throw const GitHubFailure(
+          'Could not reach GitHub to finish sign-in. Check your connection and try again.',
+        );
+      }
       if (cancelled()) return;
       switch (result['error']) {
         case 'authorization_pending':
@@ -368,7 +449,7 @@ class AuthenticationService {
       if (accessToken == null) {
         throw const GitHubFailure('GitHub returned no access token.');
       }
-      final user = await github.api(['user'], token: accessToken) as Json;
+      final user = await _authorizedProfile(accessToken, cancelled);
       if (cancelled()) return;
       final lifetime = result['expires_in'] as int?;
       final expires = lifetime == null
@@ -391,9 +472,34 @@ class AuthenticationService {
       profile = user;
       _expires = expires;
       _refreshToken = result['refresh_token'] as String?;
+      if (kDebugMode) debugPrint('GitHub sign-in: session saved.');
       return;
     }
     if (!cancelled()) throw const GitHubFailure('The GitHub code expired.');
+  }
+
+  Future<Json?> _authorizedProfile(
+    String accessToken,
+    bool Function() cancelled,
+  ) async {
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (cancelled()) return null;
+      try {
+        return await github.api(['user'], token: accessToken) as Json;
+      } catch (error) {
+        if (error is! SocketException && error is! TimeoutException) rethrow;
+        if (cancelled()) return null;
+        if (kDebugMode) {
+          debugPrint('GitHub sign-in: profile request ${error.runtimeType}.');
+        }
+        if (attempt < 2) {
+          await Future<void>.delayed(Duration(seconds: attempt + 1));
+        }
+      }
+    }
+    throw const GitHubFailure(
+      'GitHub approved sign-in, but DePloyee could not load your account. Check your connection and try again.',
+    );
   }
 
   Future<String?> currentToken() async {

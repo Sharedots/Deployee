@@ -1,0 +1,1122 @@
+part of '../app.dart';
+
+class _BackendScreen extends StatefulWidget {
+  const _BackendScreen({
+    this.engine,
+    this.initialRepo,
+    this.initialBranch,
+    this.initialCommit,
+  });
+
+  final DeploymentEngine? engine;
+  final Repository? initialRepo;
+  final String? initialBranch;
+  final String? initialCommit;
+
+  @override
+  State<_BackendScreen> createState() => _BackendScreenState();
+}
+
+class _BackendScreenState extends State<_BackendScreen> {
+  static const _platform = HostPlatform();
+  final _address = TextEditingController();
+  final _code = TextEditingController();
+  final _fingerprint = TextEditingController();
+  final _fields = {
+    for (final key in [
+      'revision',
+      'directory',
+      'version',
+      'install',
+      'build',
+      'start',
+      'health-path',
+      'port',
+      'cpu-cores',
+      'memory-mib',
+      'image',
+    ])
+      key: TextEditingController(),
+  };
+  final _environment = TextEditingController();
+
+  BackendRunner? _runner;
+  VmRuntimeStatus? _vmStatus;
+  Map<String, dynamic> _status = {};
+  Map<String, dynamic>? _resources;
+  Map<String, dynamic>? _plan;
+  Timer? _poll;
+  String? _runtime;
+  String? _error;
+  String? _runtimeLogs;
+  String? _resourceError;
+  String? _deployStage;
+  String? _importedRevision;
+  String? _activeProjectId;
+
+  TunnelProvider? _tunnel;
+  Uri? _publicUrl;
+  bool _publicEnabled = false;
+  bool _publicVerifying = false;
+
+  bool _loading = true;
+  bool _working = false;
+  bool _refreshing = false;
+  bool _onPhone = true;
+  int _generation = 0;
+
+  bool get _running => _status['job'] == 'running';
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialCommit != null) {
+      _fields['revision']!.text = widget.initialCommit!;
+    }
+    if (widget.initialRepo != null) {
+      _activeProjectId = _projectSlug(widget.initialRepo!.fullName);
+    }
+    HostPlatform.channel.setMethodCallHandler(_handleHostCall);
+    unawaited(_initialize());
+    _poll = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (_running && !_working) unawaited(_refresh());
+    });
+  }
+
+  Future<dynamic> _handleHostCall(MethodCall call) async {
+    if (call.method == 'vmStateChanged' && call.arguments is Map && mounted) {
+      final status = VmRuntimeStatus.fromMap(
+        call.arguments as Map<Object?, Object?>,
+      );
+      setState(() => _vmStatus = status);
+    }
+  }
+
+  String _projectSlug(String fullName) => fullName
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9._-]+'), '-')
+      .replaceAll(RegExp(r'^-+|-+$'), '')
+      .padRight(1, 'a')
+      .substring(0, min(60, fullName.length));
+
+  Future<void> _initialize() async {
+    try {
+      await _refreshVmStatus();
+      await _restorePairing();
+      if (_vmStatus?.isRunning == true && _runner != null) {
+        if (widget.initialRepo != null && _importedRevision == null) {
+          await _importAndPreviewSelected();
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _refreshVmStatus() async {
+    try {
+      final status = await _platform.vmStatus();
+      if (mounted) setState(() => _vmStatus = status);
+    } catch (_) {
+      // Non-Android / unit test environments may not implement vmStatus.
+    }
+  }
+
+  Future<void> _restorePairing() async {
+    try {
+      final saved = await _platform.readRunnerPairing();
+      if (!mounted || saved == null) return;
+      final decoded = jsonDecode(saved) as Map<String, dynamic>;
+      _address.text = decoded['address'] as String;
+      final fingerprint = decoded['fingerprint'] as String?;
+      final token = decoded['token'] as String;
+      final runner = fingerprint == null
+          ? BackendRunner(_address.text, token)
+          : BackendRunner.phone(token, fingerprint);
+      _onPhone = runner.onPhone;
+      _runner = runner;
+      if (!_onPhone || _vmStatus?.isRunning == true || _vmStatus == null) {
+        await _refresh();
+        unawaited(_loadResources());
+      }
+    } catch (_) {
+      if (mounted) _error = 'Could not restore the runner connection.';
+    }
+  }
+
+  Future<void> _action(Future<void> Function() task) async {
+    if (_working) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _working = true;
+      _error = null;
+    });
+    try {
+      await task();
+    } catch (error) {
+      if (mounted) setState(() => _error = _errorMessage(error));
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  String _errorMessage(Object error) {
+    if (error is FormatException) return error.message;
+    if (error is PlatformException) {
+      return error.message ?? 'The phone runtime action failed.';
+    }
+    return 'The runner action could not be completed.';
+  }
+
+  Future<void> _setupDockerVm() => _action(() async {
+    try {
+      await widget.engine?.platform.notifications();
+      final updated = await _platform.vmSetup();
+      if (!mounted) return;
+      setState(() => _vmStatus = updated);
+      await _bootAndConnectInternal();
+    } finally {
+      await _refreshVmStatus();
+    }
+  });
+
+  Future<void> _startDockerVm() => _action(() async {
+    try {
+      await widget.engine?.platform.notifications();
+      await _bootAndConnectInternal();
+    } finally {
+      await _refreshVmStatus();
+    }
+  });
+
+  Future<void> _bootAndConnectInternal() async {
+    setState(() => _deployStage = 'Booting ARM64 Docker VM');
+    final vm = await _platform.vmStart();
+    if (!mounted) return;
+    setState(() => _vmStatus = vm);
+    await _restorePairing();
+    if (_runner == null) {
+      throw const FormatException(
+        'Could not bootstrap phone runner credentials.',
+      );
+    }
+    await _refresh();
+    await _loadResources();
+    if (widget.initialRepo != null && _importedRevision == null) {
+      await _importAndPreviewSelected();
+    }
+  }
+
+  Future<void> _importAndPreviewSelected() async {
+    final repo = widget.initialRepo;
+    final engine = widget.engine;
+    final runner = _runner;
+    if (repo == null || engine == null || runner == null) return;
+
+    final branch = widget.initialBranch ?? repo.branch;
+    final token = repo.private ? await engine.auth.currentToken() : null;
+    setState(() => _deployStage = 'Resolving commit');
+    final sha =
+        widget.initialCommit ??
+        await engine.github.commit(repo.fullName, branch, token);
+
+    setState(() => _deployStage = 'Importing repository into VM');
+    final tmpDir = Directory.systemTemp.createTempSync('deployee-bk-');
+    try {
+      final zipFile = File('${tmpDir.path}/repo.zip');
+      await engine.github.download(
+        repo.fullName,
+        sha,
+        token,
+        zipFile,
+        (_, _) {},
+        (_) {},
+      );
+      final bytes = await zipFile.readAsBytes();
+      final projectId = _activeProjectId ?? _projectSlug(repo.fullName);
+      await runner.importArchive(
+        archiveBytes: bytes,
+        project: projectId,
+        revision: sha,
+        repoName: repo.fullName,
+        branch: branch,
+      );
+      _activeProjectId = projectId;
+      _importedRevision = sha;
+      _fields['revision']!.text = sha;
+      setState(() => _deployStage = 'Previewing build plan');
+      final preview = await runner.request('plan', {
+        ..._settings,
+        if (_activeProjectId != null) 'project': _activeProjectId,
+      });
+      if (mounted) {
+        setState(() {
+          _plan = preview;
+          _deployStage = null;
+        });
+      }
+    } finally {
+      if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+    }
+  }
+
+  Future<void> _connect() => _action(() async {
+    final token = _code.text.trim();
+    final runner = _onPhone
+        ? BackendRunner.phone(token, _fingerprint.text)
+        : BackendRunner(_address.text, token);
+    final status = await runner.request('status');
+    final resources = runner.onPhone ? await runner.request('resources') : null;
+    if (!mounted) return;
+    await _platform.writeRunnerPairing(
+      jsonEncode({
+        'address': runner.address.toString(),
+        'token': runner.token,
+        if (runner.onPhone) 'fingerprint': runner.fingerprint,
+      }),
+    );
+    if (!mounted) return;
+    _code.clear();
+    _fingerprint.clear();
+    setState(() {
+      _runner = runner;
+      _status = status;
+      _resources = resources;
+    });
+    if (resources == null) unawaited(_loadResources());
+  });
+
+  Future<void> _disconnect() => _action(() async {
+    await _stopPublicTunnel();
+    await _platform.writeRunnerPairing(null);
+    if (!mounted) return;
+    _generation++;
+    _environment.clear();
+    for (final field in _fields.values) {
+      field.clear();
+    }
+    setState(() {
+      _runner = null;
+      _status = {};
+      _resources = null;
+      _resourceError = null;
+      _plan = null;
+      _runtime = null;
+      _runtimeLogs = null;
+    });
+  });
+
+  Future<void> _refresh() async {
+    final runner = _runner;
+    if (runner == null || _refreshing) return;
+    _refreshing = true;
+    final generation = _generation;
+    try {
+      final status = await runner.request(
+        'status',
+        null,
+        _activeProjectId == null ? null : {'project': _activeProjectId!},
+      );
+      if (!mounted || _runner != runner || generation != _generation) return;
+      final wasRunning = _status['job'] == 'running';
+      final nowRunning = status['job'] == 'running';
+      setState(() {
+        if (wasRunning && !nowRunning) {
+          _runtimeLogs = null;
+          _deployStage = null;
+        }
+        _status = status;
+        _error = null;
+      });
+    } catch (error) {
+      if (mounted && _runner == runner && generation == _generation) {
+        setState(() => _error = _errorMessage(error));
+      }
+    } finally {
+      _refreshing = false;
+    }
+  }
+
+  Future<void> _loadResources() async {
+    final runner = _runner;
+    if (runner == null) return;
+    try {
+      final resources = await runner.request('resources');
+      if (!mounted || _runner != runner) return;
+      setState(() {
+        _resources = resources;
+        _resourceError = null;
+      });
+    } catch (error) {
+      if (!mounted || _runner != runner) return;
+      setState(() {
+        _resources = null;
+        _resourceError = _errorMessage(error);
+      });
+    }
+  }
+
+  Map<String, Object?> get _settings => {
+    for (final entry in _fields.entries)
+      if (entry.value.text.trim().isNotEmpty)
+        entry.key: entry.value.text.trim(),
+    if (_runtime != null) 'runtime': _runtime,
+    if (_activeProjectId != null) 'project': _activeProjectId,
+  };
+
+  Future<void> _preview() => _action(() async {
+    if (_runner == null && _onPhone) {
+      await _bootAndConnectInternal();
+    }
+    if (widget.initialRepo != null &&
+        _importedRevision == null &&
+        _runtime != 'image') {
+      await _importAndPreviewSelected();
+      return;
+    }
+    setState(() => _plan = null);
+    final preview = await _runner!.request('plan', _settings);
+    final resources = _resources;
+    if (resources != null) {
+      final cores = resources['cpu_cores'] as num;
+      final memory = resources['memory_mib'] as num;
+      if ((preview['cpu_cores'] as num) > cores ||
+          (preview['memory_mib'] as num) > memory) {
+        throw FormatException(
+          'Choose limits within $cores CPU cores and $memory MiB of RAM.',
+        );
+      }
+    }
+    if (mounted) setState(() => _plan = preview);
+  });
+
+  Map<String, String> _readEnvironment() {
+    final result = <String, String>{};
+    for (final line in _environment.text.split('\n')) {
+      if (line.trim().isEmpty) continue;
+      final split = line.indexOf('=');
+      if (split < 1) {
+        throw const FormatException(
+          'Enter each environment variable as NAME=value.',
+        );
+      }
+      final key = line.substring(0, split).trim();
+      if (result.containsKey(key)) {
+        throw FormatException('Enter $key only once.');
+      }
+      result[key] = line.substring(split + 1).replaceFirst(RegExp(r'\r$'), '');
+    }
+    return result;
+  }
+
+  Future<void> _launch(String action) => _action(() async {
+    final payload = action == 'deploy'
+        ? <String, Object?>{
+            ..._settings,
+            'revision': _plan!['revision'],
+            'env': _readEnvironment(),
+          }
+        : <String, Object?>{
+            if (_activeProjectId != null) 'project': _activeProjectId,
+          };
+    setState(
+      () => _deployStage = action == 'deploy'
+          ? 'Building and health-checking container'
+          : 'Rolling back to previous release',
+    );
+    await _runner!.request(action, payload);
+    if (!mounted) return;
+    _generation++;
+    if (action == 'deploy') _environment.clear();
+    setState(() {
+      _status = {..._status, 'job': 'running', 'output': ''};
+      _runtimeLogs = null;
+    });
+  });
+
+  Future<void> _stopActive() => _action(() async {
+    await _stopPublicTunnel();
+    if (_runner != null && _status['active'] != null) {
+      await _runner!.request('stop', {
+        if (_activeProjectId != null) 'project': _activeProjectId,
+      });
+      await _refresh();
+    }
+    if (_onPhone && _vmStatus?.isRunning == true) {
+      final stopped = await _platform.vmStop();
+      if (mounted) setState(() => _vmStatus = stopped);
+    }
+  });
+
+  Future<void> _showLogs() => _action(() async {
+    final result = await _runner!.request(
+      'logs',
+      null,
+      _activeProjectId == null ? null : {'project': _activeProjectId!},
+    );
+    if (mounted) {
+      setState(() => _runtimeLogs = result['output'] as String? ?? '');
+    }
+  });
+
+  Future<void> _togglePublicTunnel(bool enabled) async {
+    if (!enabled) {
+      await _stopPublicTunnel();
+      return;
+    }
+    final workloadPort = (_status['workload_port'] as num?)?.toInt() ?? 18080;
+    setState(() {
+      _publicEnabled = true;
+      _publicVerifying = true;
+      _error = null;
+    });
+    try {
+      final tunnel = PinggyProvider(workloadPort);
+      _tunnel = tunnel;
+      final url = await tunnel.connect();
+      final verified = await _verifyPublicUrl(url);
+      if (!verified) {
+        throw const FormatException(
+          'Public HTTPS tunnel opened but did not serve the active release.',
+        );
+      }
+      if (mounted) {
+        setState(() {
+          _publicUrl = url;
+          _publicVerifying = false;
+        });
+      }
+    } catch (err) {
+      await _stopPublicTunnel();
+      if (mounted) {
+        setState(() {
+          _error = _errorMessage(err);
+          _publicVerifying = false;
+        });
+      }
+    }
+  }
+
+  Future<bool> _verifyPublicUrl(Uri url) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    try {
+      final healthPath =
+          (_status['active'] as Map<String, dynamic>?)?['health_path']
+              as String? ??
+          '/';
+      final req = await client.getUrl(url.replace(path: healthPath));
+      final resp = await req.close().timeout(const Duration(seconds: 8));
+      await resp.drain<void>();
+      return resp.statusCode >= 200 && resp.statusCode < 400;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> _stopPublicTunnel() async {
+    final tunnel = _tunnel;
+    _tunnel = null;
+    if (mounted) {
+      setState(() {
+        _publicEnabled = false;
+        _publicUrl = null;
+        _publicVerifying = false;
+      });
+    }
+    await tunnel?.close();
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    HostPlatform.channel.setMethodCallHandler(null);
+    unawaited(_tunnel?.close());
+    _address.dispose();
+    _code.dispose();
+    _fingerprint.dispose();
+    _environment.dispose();
+    for (final controller in _fields.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  String _formatMiB(int bytes) =>
+      '${(bytes / (1024 * 1024)).toStringAsFixed(0)} MiB';
+
+  String _formatGiB(int bytes) =>
+      '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GiB';
+
+  @override
+  Widget build(BuildContext context) {
+    final vm = _vmStatus;
+    final phoneVmReady = !_onPhone || vm == null || vm.isRunning;
+    final connected = _runner != null && phoneVmReady;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Backend deployments'),
+        actions: [
+          if (connected)
+            IconButton(
+              tooltip: 'Refresh runner',
+              onPressed: _working
+                  ? null
+                  : () async {
+                      await Future.wait([_refresh(), _loadResources()]);
+                    },
+              icon: const Icon(Icons.refresh),
+            ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+              children: [
+                if (_working || _running || (vm?.isDownloading ?? false))
+                  const LinearProgressIndicator(),
+                if (_deployStage != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(_deployStage!, style: _mutedStyle),
+                  ),
+                if (_error case final error?)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(error, style: const TextStyle(color: _amber)),
+                    ),
+                  ),
+                if (widget.initialRepo != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _Panel(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.initialRepo!.fullName,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Branch ${widget.initialBranch ?? widget.initialRepo!.branch}'
+                            '${widget.initialCommit == null ? '' : ' · Commit ${_shortRevision(widget.initialCommit)}'}',
+                            style: _mono.copyWith(color: _muted, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (!connected)
+                  _setupOrPairing()
+                else ...[
+                  _releases(),
+                  const SizedBox(height: 16),
+                  _configuration(),
+                  const SizedBox(height: 16),
+                  _logs(),
+                  if (!_onPhone)
+                    TextButton(
+                      onPressed: _working ? null : _disconnect,
+                      child: const Text('Forget runner'),
+                    ),
+                ],
+              ],
+            ),
+    );
+  }
+
+  Widget _setupOrPairing() {
+    final vm = _vmStatus;
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _Section('Where should Docker run?'),
+          const SizedBox(height: 16),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('This phone')),
+              ButtonSegment(value: false, label: Text('Remote host')),
+            ],
+            selected: {_onPhone},
+            onSelectionChanged: _working
+                ? null
+                : (selection) {
+                    _code.clear();
+                    setState(() {
+                      _onPhone = selection.single;
+                      _error = null;
+                    });
+                  },
+          ),
+          if (_onPhone) ...[
+            const SizedBox(height: 16),
+            const _Section('On-device Docker'),
+            const SizedBox(height: 6),
+            if (vm != null && !vm.supported) ...[
+              Text(
+                vm.reason ??
+                    'Embedded Docker VM is not supported on this device.',
+                style: const TextStyle(color: _amber),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'Static site hosting remains available on this phone, or you can deploy backends to a remote Docker host.',
+                style: _mutedStyle,
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton(
+                onPressed: () => setState(() => _onPhone = false),
+                child: const Text('Use remote runner'),
+              ),
+            ] else if (vm != null && !vm.payloadInstalled) ...[
+              Text(
+                'Runs an isolated ARM64 Linux VM with Docker Engine inside DePloyee.\n'
+                'Download size: ${_formatMiB(vm.downloadBytes)} · '
+                'Required free space: ${_formatGiB(vm.requiredStorageBytes)} '
+                '(available: ${_formatGiB(vm.availableStorageBytes)}).',
+                style: _mutedStyle,
+              ),
+              const SizedBox(height: 12),
+              if (vm.isDownloading) ...[
+                Text(vm.stage),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(
+                  value: vm.downloadBytes > 0
+                      ? (vm.downloadedBytes / vm.downloadBytes).clamp(0.0, 1.0)
+                      : null,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${_formatMiB(vm.downloadedBytes)} / ${_formatMiB(vm.downloadBytes)}',
+                  style: _mono.copyWith(fontSize: 12, color: _muted),
+                ),
+                TextButton(
+                  onPressed: () => _platform.vmCancelSetup(),
+                  child: const Text('Cancel download'),
+                ),
+              ] else
+                FilledButton.icon(
+                  onPressed: _working ? null : _setupDockerVm,
+                  icon: const Icon(Icons.download_for_offline_outlined),
+                  label: Text(
+                    vm.state == 'error'
+                        ? 'Retry Docker setup'
+                        : 'Set up Docker on this phone',
+                  ),
+                ),
+            ] else if (vm != null) ...[
+              if (vm.killedUnexpectedly)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'Docker VM was stopped by Android. Tap below to resume.',
+                    style: TextStyle(color: _amber),
+                  ),
+                ),
+              Text(vm.stage, style: _mutedStyle),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: _working || vm.isBooting ? null : _startDockerVm,
+                icon: const Icon(Icons.play_arrow),
+                label: Text(
+                  vm.killedUnexpectedly
+                      ? 'Resume Docker VM'
+                      : vm.state == 'error'
+                      ? 'Retry starting Docker VM'
+                      : 'Start Docker VM',
+                ),
+              ),
+            ],
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('Manual runner pairing'),
+              children: [
+                TextField(
+                  controller: _fingerprint,
+                  enabled: !_working,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(
+                    labelText: 'Certificate fingerprint',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _code,
+                  enabled: !_working,
+                  obscureText: true,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  decoration: const InputDecoration(labelText: 'Pairing code'),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton(
+                  onPressed: _working ? null : _connect,
+                  child: const Text('Connect runner'),
+                ),
+              ],
+            ),
+          ] else ...[
+            const SizedBox(height: 12),
+            const Text(
+              'Workloads run on your remote Docker host.',
+              style: _mutedStyle,
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _address,
+              enabled: !_working,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              decoration: const InputDecoration(
+                labelText: 'Runner address',
+                hintText: 'https://runner.example.com',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _code,
+              enabled: !_working,
+              obscureText: true,
+              enableSuggestions: false,
+              autocorrect: false,
+              decoration: const InputDecoration(labelText: 'Pairing code'),
+            ),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: _working ? null : _connect,
+              child: const Text('Connect runner'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _releases() {
+    final active = _status['active'] as Map<String, dynamic>?;
+    final previous = _status['previous'] as Map<String, dynamic>?;
+    final workloadPort = (_status['workload_port'] as num?)?.toInt() ?? 18080;
+    final localEndpoint = Uri.parse('http://127.0.0.1:$workloadPort/');
+    final job = switch (_status['job']) {
+      'running' => 'Deployment in progress',
+      'succeeded' => 'Operation completed',
+      'failed' => 'Operation failed',
+      _ => null,
+    };
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _Section(_status['project'] as String? ?? 'Runner'),
+          Text(
+            _runner!.onPhone
+                ? 'On-device Docker (ARM64 VM on this phone)'
+                : 'Remote Docker host',
+            style: _mutedStyle,
+          ),
+          if (job != null) ...[
+            const SizedBox(height: 8),
+            Semantics(liveRegion: true, child: Text(job)),
+          ],
+          const SizedBox(height: 8),
+          if (active == null)
+            const Text('No active release yet.', style: _mutedStyle)
+          else ...[
+            Text(
+              'Active · ${_shortRevision(active['revision'])} · Port ${active['host_port']}',
+            ),
+            if (active['image_digest'] != null)
+              Text(
+                'Image ${active['image']} (${_shortRevision(active['image_digest'])})',
+                style: _mono.copyWith(color: _muted, fontSize: 11),
+              ),
+            if (active['cpu_cores'] != null)
+              Text(
+                'Limits · ${active['cpu_cores']} cores · ${active['memory_mib']} MiB RAM',
+                style: _mutedStyle,
+              ),
+            const SizedBox(height: 10),
+            const Text('Verified local URL', style: _mutedStyle),
+            SelectableText(localEndpoint.toString(), style: _mono),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () =>
+                      launchUrl(localEndpoint, mode: LaunchMode.externalApplication),
+                  icon: const Icon(Icons.open_in_new),
+                  label: const Text('Open local URL'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(
+                      ClipboardData(text: localEndpoint.toString()),
+                    );
+                    _message(context, 'Local URL copied.');
+                  },
+                  icon: const Icon(Icons.copy),
+                  label: const Text('Copy'),
+                ),
+              ],
+            ),
+            if (_runner!.onPhone) ...[
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _publicEnabled,
+                onChanged: _working ? null : _togglePublicTunnel,
+                title: const Text('Public HTTPS URL'),
+                subtitle: Text(
+                  _publicVerifying
+                      ? 'Opening & verifying public HTTPS tunnel…'
+                      : 'Optional · exposes workload port only',
+                ),
+              ),
+              if (_publicUrl != null) ...[
+                SelectableText(_publicUrl.toString(), style: _mono),
+              ],
+            ],
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (previous != null)
+                OutlinedButton.icon(
+                  onPressed: _working || _running
+                      ? null
+                      : () => _launch('rollback'),
+                  icon: const Icon(Icons.restore),
+                  label: Text(
+                    'Roll back to ${_shortRevision(previous['revision'])}',
+                  ),
+                ),
+              if (active != null || (_onPhone && _vmStatus?.isRunning == true))
+                OutlinedButton.icon(
+                  onPressed: _working ? null : _stopActive,
+                  icon: const Icon(Icons.stop_circle_outlined),
+                  label: const Text('Stop'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _configuration() {
+    final disabled = _working || _running;
+    final plan = _plan;
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _Section('Deploy'),
+          const SizedBox(height: 10),
+          if (plan == null)
+            FilledButton(
+              onPressed: disabled ? null : _preview,
+              child: const Text('Preview deployment'),
+            )
+          else ...[
+            Text(
+              '${plan['runtime']}${plan['version'] == null ? '' : ' ${plan['version']}'} · ${_shortRevision(plan['revision'])}',
+            ),
+            Text(
+              plan['reason'] == 'explicit runtime'
+                  ? 'Runtime set explicitly'
+                  : 'Detected from ${plan['reason']}',
+              style: _mutedStyle,
+            ),
+            Text(
+              'Limits · ${plan['cpu_cores']} cores · ${plan['memory_mib']} MiB RAM',
+              style: _mutedStyle,
+            ),
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: disabled ? null : () => _launch('deploy'),
+              icon: const Icon(Icons.rocket_launch_outlined),
+              label: const Text('Deploy this commit'),
+            ),
+          ],
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Advanced'),
+            childrenPadding: const EdgeInsets.only(bottom: 8),
+            children: [
+              Text(
+                _resources == null
+                    ? (_resourceError ?? 'Checking Docker host capacity…')
+                    : '${_runner!.onPhone ? 'Phone VM' : 'Docker host'} · ${_resources!['cpu_cores']} cores · ${_resources!['memory_mib']} MiB RAM',
+                style: _mutedStyle,
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: _runtime ?? 'auto',
+                decoration: const InputDecoration(labelText: 'Runtime'),
+                items: const [
+                  DropdownMenuItem(
+                    value: 'auto',
+                    child: Text('Detect automatically'),
+                  ),
+                  DropdownMenuItem(value: 'node', child: Text('Node.js')),
+                  DropdownMenuItem(value: 'python', child: Text('Python')),
+                  DropdownMenuItem(
+                    value: 'docker',
+                    child: Text('Dockerfile / Containerfile'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'image',
+                    child: Text('Prebuilt ARM64 image'),
+                  ),
+                ],
+                onChanged: disabled
+                    ? null
+                    : (value) => setState(() {
+                        _runtime = value == 'auto' ? null : value;
+                        _plan = null;
+                      }),
+              ),
+              if (_runtime == 'image') ...[
+                const SizedBox(height: 10),
+                _field(
+                  'image',
+                  'Container image (ARM64)',
+                  'nginx:alpine',
+                  disabled,
+                ),
+              ],
+              const SizedBox(height: 10),
+              _field('revision', 'Branch or commit', 'HEAD', disabled),
+              const SizedBox(height: 10),
+              _field('directory', 'Project directory', '.', disabled),
+              const SizedBox(height: 10),
+              _field('cpu-cores', 'Maximum CPU cores', 'Default 1', disabled),
+              const SizedBox(height: 10),
+              _field('memory-mib', 'Maximum RAM (MiB)', 'Default 512', disabled),
+              const SizedBox(height: 10),
+              _field(
+                'version',
+                'Runtime version',
+                'Use runtime default',
+                disabled,
+              ),
+              const SizedBox(height: 10),
+              _field(
+                'install',
+                'Install command',
+                'Use detected command',
+                disabled,
+              ),
+              const SizedBox(height: 10),
+              _field(
+                'build',
+                'Build command',
+                'Use detected command',
+                disabled,
+              ),
+              const SizedBox(height: 10),
+              _field(
+                'start',
+                'Start command',
+                'Use detected command',
+                disabled,
+              ),
+              const SizedBox(height: 10),
+              _field('health-path', 'Health check path', '/', disabled),
+              const SizedBox(height: 10),
+              _field('port', 'Container port', '8080', disabled),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _environment,
+                enabled: !disabled,
+                autocorrect: false,
+                enableSuggestions: false,
+                maxLines: 4,
+                decoration: const InputDecoration(
+                  labelText: 'Environment variables',
+                  hintText: 'NAME=value',
+                  helperText:
+                      'One per line. Entries clear after deployment starts.',
+                  helperMaxLines: 2,
+                ),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton(
+                onPressed: disabled ? null : _preview,
+                child: const Text('Update preview'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _field(String key, String label, String hint, bool disabled) =>
+      TextField(
+        controller: _fields[key],
+        enabled: !disabled,
+        autocorrect: false,
+        enableSuggestions: false,
+        keyboardType: switch (key) {
+          'cpu-cores' => const TextInputType.numberWithOptions(decimal: true),
+          'port' || 'memory-mib' => TextInputType.number,
+          _ => null,
+        },
+        onChanged: (_) => setState(() => _plan = null),
+        decoration: InputDecoration(labelText: label, hintText: hint),
+      );
+
+  Widget _logs() {
+    final output = _status['output'] as String? ?? '';
+    return _Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _Section('Logs'),
+          const SizedBox(height: 8),
+          const Text('Build and deploy'),
+          const SizedBox(height: 4),
+          _logBox(output, 'No deployment output yet.'),
+          OutlinedButton.icon(
+            onPressed: _working || _status['active'] == null ? null : _showLogs,
+            icon: const Icon(Icons.terminal),
+            label: const Text('Refresh runtime logs'),
+          ),
+          if (_runtimeLogs case final logs?)
+            _logBox(logs, 'No runtime output yet.'),
+        ],
+      ),
+    );
+  }
+
+  Widget _logBox(String output, String empty) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(10),
+    decoration: BoxDecoration(
+      color: _background,
+      borderRadius: BorderRadius.circular(8),
+    ),
+    constraints: const BoxConstraints(maxHeight: 280),
+    child: SingleChildScrollView(
+      primary: false,
+      child: SelectableText(output.isEmpty ? empty : output, style: _mono),
+    ),
+  );
+
+  String _shortRevision(Object? revision) {
+    final text = revision?.toString() ?? '';
+    return text.substring(0, min(text.length, 8));
+  }
+}
