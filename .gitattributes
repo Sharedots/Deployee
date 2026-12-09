@@ -1,0 +1,2 @@
+/runner/phone/*.sh text eol=lf
+/runner/phone/headless/*.sh text eol=lf

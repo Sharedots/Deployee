@@ -38,6 +38,7 @@ devtools_options.yaml
 
 # Release artefacts the workflow stages before uploading them.
 /dist/
+/.deployee-runner/
 
 # Local release credentials and Android packages.
 .env
