@@ -14,6 +14,10 @@ DePloyee is a Flutter app for hosting static websites and prebuilt frontends on 
 
 For private repositories or the repository explorer, [register and configure a GitHub App](docs/GITHUB.md). Public URL deployment works without sign-in or a client ID.
 
+## Backend runner preview
+
+Run Docker directly on the phone through DePloyee's embedded ARM64 Linux VM or on a separate Linux host. In the Android app, open **Deploy → Backend deployments** to set up the on-device VM or pair a remote runner, detect your project's runtime, preview or override settings, deploy, view logs, and roll back. Dockerfile and Containerfile projects use their own build and startup instructions. See the [runner setup and test guide](runner/README.md).
+
 ## Build
 
 The project was developed with Flutter 3.41.9, Dart 3.11, and JDK 17. Install the Android command-line tools, SDK Platforms 35 and 36, Build Tools 36, and NDK 28.2.13676358, then run from the app directory.
