@@ -1,0 +1,7 @@
+Android NDK: r28b (API 28, aarch64-linux-android)
+QEMU: 9.2.1 (GPL-2.0-only / GPL-2.0-or-later)
+libslirp: 4.8.0 (BSD-3-Clause)
+pixman: 0.44.2 (MIT)
+glib: 2.82.4 (LGPL-2.1-or-later)
+pcre2: 10.44 (BSD-3-Clause)
+libffi: 3.4.6 (MIT)
