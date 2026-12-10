@@ -251,4 +251,32 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Drawer body'), findsOneWidget);
   });
+
+  testWidgets('Top bar Docker shortcut opens Backend console via ConsolePageRoute', (
+    tester,
+  ) async {
+    final platform = _TestPlatform();
+    final github = GitHubService();
+    final engine = DeploymentEngine(
+      github,
+      AuthenticationService(github, platform),
+      platform,
+      DeploymentStorage(Directory.systemTemp),
+    );
+    addTearDown(engine.dispose);
+
+    await tester.pumpWidget(DePloyeeApp(engine));
+    await tester.pumpAndSettle();
+
+    // Switch to Projects tab smoothly
+    await tester.tap(find.text('Projects'));
+    await tester.pumpAndSettle();
+    expect(find.text('NO PROJECTS YET'), findsOneWidget);
+
+    // Tap quick Docker shortcut in top bar
+    await tester.tap(find.text('Docker'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Backend deployments'), findsOneWidget);
+  });
 }
