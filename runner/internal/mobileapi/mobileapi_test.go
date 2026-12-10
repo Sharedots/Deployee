@@ -3,6 +3,7 @@ package mobileapi
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -14,6 +15,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -27,6 +29,7 @@ import (
 	"time"
 
 	"deployee.local/runner/internal/runner"
+	"deployee.local/runner/internal/tunnel"
 )
 
 type stubExec struct {
@@ -574,3 +577,80 @@ func TestTLSServerHandshakeAndBootstrap(t *testing.T) {
 		t.Fatalf("expected 200 over TLS, got %d", resp.StatusCode)
 	}
 }
+
+func TestTunnelEndpointsSecurityAndLifecycle(t *testing.T) {
+	// Also verify TUNNEL_TOKEN redaction
+	scrubbed := RedactSecrets("TUNNEL_TOKEN=eyJhIjoiMTIzNDU2Nzg5MCJ9 --token eyJhIjoiMTIzNDU2Nzg5MCJ9")
+	if strings.Contains(scrubbed, "eyJhIjoiMTIzNDU2Nzg5MCJ9") {
+		t.Fatalf("tunnel token leaked after RedactSecrets: %q", scrubbed)
+	}
+
+	root := t.TempDir()
+	state := filepath.Join(root, "state")
+	projects := filepath.Join(root, "projects")
+	token, _ := PairingCode(state)
+	pm := NewProjectManager(projects, state, "", 18080)
+
+	tm := tunnel.NewManager("/usr/local/bin/cloudflared")
+	tm.VerifyURL = func(_ context.Context, _ string) bool { return true }
+	var capturedArgs []string
+	tm.Starter = func(ctx context.Context, _ string, args []string, _ []string) (tunnel.Process, error) {
+		capturedArgs = append([]string(nil), args...)
+		pr, pw := io.Pipe()
+		go func() {
+			_, _ = pw.Write([]byte("INF https://live-workload-9999.trycloudflare.com\n"))
+			<-ctx.Done()
+			_ = pw.Close()
+		}()
+		return &fakeTunnelProc{stderr: pr, ctx: ctx}, nil
+	}
+
+	srv := httptest.NewServer(NewAPIHandlerWithTunnel(nil, token, pm, tm))
+	defer srv.Close()
+
+	// Starting tunnel before any active workload must fail (400)
+	noWorkResp := apiDo(t, srv.URL+"/v1/tunnel/start", http.MethodPost, token, map[string]any{"mode": "quick"})
+	_ = noWorkResp.Body.Close()
+	if noWorkResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 when no active workload, got %d", noWorkResp.StatusCode)
+	}
+
+	// Promote an active release and start tunnel -> must target workload port 18080 only
+	_, mr, _ := pm.Get("default")
+	_ = runner.Promote(filepath.Join(mr.State, "releases.json"), &runner.Release{
+		Revision: "rev1", Container: "c1", HostPort: 41234, HealthPath: "/",
+	}, nil)
+
+	startResp := apiDo(t, srv.URL+"/v1/tunnel/start", http.MethodPost, token, map[string]any{"mode": "quick"})
+	defer startResp.Body.Close()
+	if startResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on /v1/tunnel/start, got %d", startResp.StatusCode)
+	}
+	var st tunnel.Status
+	_ = json.NewDecoder(startResp.Body).Decode(&st)
+	if !st.Enabled || st.URL != "https://live-workload-9999.trycloudflare.com" || !st.Verified {
+		t.Fatalf("unexpected tunnel status: %+v", st)
+	}
+	if !strings.Contains(strings.Join(capturedArgs, " "), "127.0.0.1:18080") {
+		t.Fatalf("expected tunnel to target workload port 18080, got args %v", capturedArgs)
+	}
+
+	// Stopping active workload must also tear down the tunnel
+	stopResp := apiDo(t, srv.URL+"/v1/stop", http.MethodPost, token, map[string]any{})
+	_ = stopResp.Body.Close()
+	if tm.Status().Enabled || tm.Status().State != "stopped" {
+		t.Fatalf("expected /v1/stop to tear down active tunnel, got %+v", tm.Status())
+	}
+}
+
+type fakeTunnelProc struct {
+	stderr io.ReadCloser
+	ctx    context.Context
+}
+
+func (f *fakeTunnelProc) Stderr() io.ReadCloser { return f.stderr }
+func (f *fakeTunnelProc) Wait() error {
+	<-f.ctx.Done()
+	return f.ctx.Err()
+}
+func (f *fakeTunnelProc) Kill() error { return nil }

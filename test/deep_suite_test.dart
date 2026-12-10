@@ -364,4 +364,11 @@ void main() {
     expect(msg, isNot(contains(secret)));
     expect(msg, contains('[REDACTED]'));
   });
+
+  test('redactSecrets scrubs Cloudflare tunnel tokens', () {
+    const cfTok = 'eyJhIjoiMTIzNDU2Nzg5MCIsInQiOiJhYmNkZWZnaGkifQ==';
+    final msg = redactSecrets('TUNNEL_TOKEN=$cfTok --token $cfTok');
+    expect(msg, isNot(contains(cfTok)));
+    expect(msg, contains('[REDACTED]'));
+  });
 }
