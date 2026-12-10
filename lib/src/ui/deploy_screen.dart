@@ -779,7 +779,7 @@ class _ConfigureState extends State<_Configure> {
 
   Future<void> _openBackend() async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      ConsolePageRoute<void>(
         builder: (_) => _BackendScreen(
           engine: widget.engine,
           initialRepo: widget.repo,
@@ -838,7 +838,7 @@ class _ConfigureState extends State<_Configure> {
       if (!mounted) return;
       unawaited(
         Navigator.of(context).pushReplacement(
-          MaterialPageRoute<void>(
+          ConsolePageRoute<void>(
             builder: (_) => _ProjectDetails(engine, job.project),
           ),
         ),

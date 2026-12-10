@@ -2,7 +2,22 @@ import 'package:flutter/material.dart';
 
 import '../theme.dart';
 
-/// Subtle state transition switcher using fade + 0.02 Y slide.
+/// Motion curves inspired by Linear/Vercel Silk, Material 3, and Cupertino.
+abstract final class ConsoleMotion {
+  /// Exponential-out curve for glassy, unhurried deceleration.
+  static const silkCurve = Cubic(0.16, 1.0, 0.3, 1.0);
+
+  /// Quartic-out curve for calm tab switches and micro-scales.
+  static const quartCurve = Cubic(0.25, 1.0, 0.5, 1.0);
+
+  /// Emphasized decelerate curve for Material 3 Shared Axis transitions.
+  static const emphasizedCurve = Cubic(0.2, 0.0, 0.0, 1.0);
+
+  /// Clean exit curve for outgoing shared-axis content.
+  static const exitCurve = Cubic(0.4, 0.0, 1.0, 1.0);
+}
+
+/// Material 3 Shared Axis switcher: outgoing clears early, incoming glides in.
 class ConsoleSwitcher extends StatelessWidget {
   const ConsoleSwitcher({super.key, required this.child});
 
@@ -10,11 +25,13 @@ class ConsoleSwitcher extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final duration = ConsoleTokens.motion(context, 200);
+    final duration = ConsoleTokens.motion(context, 300);
+    final reverseDuration = ConsoleTokens.motion(context, 220);
     return AnimatedSwitcher(
       duration: duration,
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
+      reverseDuration: reverseDuration,
+      switchInCurve: ConsoleMotion.emphasizedCurve,
+      switchOutCurve: ConsoleMotion.exitCurve,
       layoutBuilder: (currentChild, previousChildren) => Stack(
         alignment: Alignment.topCenter,
         children: [
@@ -22,16 +39,25 @@ class ConsoleSwitcher extends StatelessWidget {
           if (currentChild != null) currentChild,
         ],
       ),
-      transitionBuilder: (child, animation) => FadeTransition(
-        opacity: animation,
-        child: SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0, 0.02),
-            end: Offset.zero,
-          ).animate(animation),
-          child: child,
-        ),
-      ),
+      transitionBuilder: (child, animation) {
+        final fade = CurvedAnimation(
+          parent: animation,
+          curve: const Interval(0.22, 1.0, curve: Curves.easeOut),
+          reverseCurve: const Interval(0.0, 0.42, curve: Curves.easeIn),
+        );
+        final slide = Tween<Offset>(
+          begin: const Offset(0, 0.024),
+          end: Offset.zero,
+        ).animate(animation);
+        final scale = Tween<double>(begin: 0.985, end: 1.0).animate(animation);
+        return FadeTransition(
+          opacity: fade,
+          child: SlideTransition(
+            position: slide,
+            child: ScaleTransition(scale: scale, child: child),
+          ),
+        );
+      },
       child: child,
     );
   }
@@ -67,9 +93,9 @@ class _TactilePressState extends State<TactilePress> {
       onTapCancel: active ? () => setState(() => _pressed = false) : null,
       onTap: active ? widget.onTap : null,
       child: AnimatedScale(
-        scale: _pressed ? 0.98 : 1.0,
-        duration: ConsoleTokens.motion(context, 90),
-        curve: Curves.easeOutCubic,
+        scale: _pressed ? 0.975 : 1.0,
+        duration: ConsoleTokens.motion(context, 120),
+        curve: ConsoleMotion.silkCurve,
         child: widget.child,
       ),
     );
@@ -95,7 +121,7 @@ class ConsoleDrawer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final duration = ConsoleTokens.motion(context, 200);
+    final duration = ConsoleTokens.motion(context, 280);
     return Container(
       decoration: BoxDecoration(
         color: ConsoleTokens.surface,
@@ -140,7 +166,7 @@ class ConsoleDrawer extends StatelessWidget {
                   AnimatedRotation(
                     turns: expanded ? 0.5 : 0.0,
                     duration: duration,
-                    curve: Curves.easeOutCubic,
+                    curve: ConsoleMotion.silkCurve,
                     child: const Icon(
                       Icons.keyboard_arrow_down,
                       size: 18,
@@ -153,7 +179,7 @@ class ConsoleDrawer extends StatelessWidget {
           ),
           AnimatedSize(
             duration: duration,
-            curve: Curves.easeOutCubic,
+            curve: ConsoleMotion.silkCurve,
             alignment: Alignment.topCenter,
             child: expanded
                 ? Column(
@@ -187,17 +213,17 @@ class StaggeredReveal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final delayMs = (index.clamp(0, 6)) * 30;
-    final duration = ConsoleTokens.motion(context, 180 + delayMs);
+    final delayMs = (index.clamp(0, 6)) * 40;
+    final duration = ConsoleTokens.motion(context, 260 + delayMs);
     if (duration == Duration.zero) return child;
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
       duration: duration,
-      curve: Curves.easeOutCubic,
+      curve: ConsoleMotion.silkCurve,
       builder: (_, value, content) => Opacity(
         opacity: value,
         child: Transform.translate(
-          offset: Offset(0, (1 - value) * 8),
+          offset: Offset(0, (1 - value) * 10),
           child: content,
         ),
       ),
@@ -206,35 +232,54 @@ class StaggeredReveal extends StatelessWidget {
   }
 }
 
-/// Crisp, boxy horizontal slide + fade route transition for console sub-screens.
+/// Cupertino / Silk paired-parallax glide for pushing and popping sub-screens.
 class ConsolePageRoute<T> extends PageRouteBuilder<T> {
   ConsolePageRoute({required WidgetBuilder builder, super.settings})
     : super(
-        transitionDuration: const Duration(milliseconds: 210),
-        reverseTransitionDuration: const Duration(milliseconds: 180),
+        transitionDuration: const Duration(milliseconds: 340),
+        reverseTransitionDuration: const Duration(milliseconds: 280),
         pageBuilder: (context, _, _) => builder(context),
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
           if (MediaQuery.disableAnimationsOf(context)) return child;
-          final curved = CurvedAnimation(
+          final primary = CurvedAnimation(
             parent: animation,
-            curve: Curves.easeOutCubic,
-            reverseCurve: Curves.easeInCubic,
+            curve: ConsoleMotion.silkCurve,
+            reverseCurve: ConsoleMotion.exitCurve,
           );
-          return FadeTransition(
-            opacity: curved,
-            child: SlideTransition(
-              position: Tween<Offset>(
-                begin: const Offset(0.035, 0),
-                end: Offset.zero,
-              ).animate(curved),
-              child: child,
+          final secondary = CurvedAnimation(
+            parent: secondaryAnimation,
+            curve: ConsoleMotion.silkCurve,
+            reverseCurve: ConsoleMotion.exitCurve,
+          );
+          final primaryFade = CurvedAnimation(
+            parent: animation,
+            curve: const Interval(0.0, 0.62, curve: Curves.easeOut),
+            reverseCurve: const Interval(0.25, 1.0, curve: Curves.easeIn),
+          );
+          return SlideTransition(
+            position: Tween<Offset>(
+              begin: Offset.zero,
+              end: const Offset(-0.04, 0),
+            ).animate(secondary),
+            child: FadeTransition(
+              opacity: Tween<double>(begin: 1.0, end: 0.90).animate(secondary),
+              child: FadeTransition(
+                opacity: primaryFade,
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: const Offset(0.10, 0),
+                    end: Offset.zero,
+                  ).animate(primary),
+                  child: child,
+                ),
+              ),
             ),
           );
         },
       );
 }
 
-/// State-preserving tab entrance motion for IndexedStack children.
+/// Minimal fade-through + micro-scale motion for bottom-nav tab switches.
 class TabMotionWrapper extends StatelessWidget {
   const TabMotionWrapper({
     super.key,
@@ -247,16 +292,21 @@ class TabMotionWrapper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final duration = ConsoleTokens.motion(context, 180);
+    final duration = ConsoleTokens.motion(context, 260);
     return AnimatedOpacity(
       opacity: active ? 1.0 : 0.0,
       duration: duration,
-      curve: Curves.easeOutCubic,
-      child: AnimatedSlide(
-        offset: active ? Offset.zero : const Offset(0, 0.012),
+      curve: ConsoleMotion.quartCurve,
+      child: AnimatedScale(
+        scale: active ? 1.0 : 0.988,
         duration: duration,
-        curve: Curves.easeOutCubic,
-        child: child,
+        curve: ConsoleMotion.quartCurve,
+        child: AnimatedSlide(
+          offset: active ? Offset.zero : const Offset(0, 0.008),
+          duration: duration,
+          curve: ConsoleMotion.quartCurve,
+          child: child,
+        ),
       ),
     );
   }
