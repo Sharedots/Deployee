@@ -1,12 +1,21 @@
-# Build the ARM64 guest with its native packages, then create its disk on the build host.
+# Build the ARM64 Go runner binaries statically, then pack the Alpine guest without Python.
+FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS gobuilder
+WORKDIR /src/runner
+COPY runner/go.mod ./
+COPY runner/cmd ./cmd
+COPY runner/internal ./internal
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o /out/deployee-runner-bin ./cmd/deployee-runner \
+    && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o /out/mobile-api ./cmd/mobile-api
+
 FROM alpine:3.23 AS guest
 ARG ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine
 RUN cp /etc/apk/repositories /tmp/alpine-repositories \
     && printf '%s/v3.23/main\n%s/v3.23/community\n' "$ALPINE_MIRROR" "$ALPINE_MIRROR" > /etc/apk/repositories \
     && apk add --no-cache alpine-base ca-certificates docker docker-cli-buildx \
-       e2fsprogs git ifupdown-ng linux-virt openssl python3 \
+       e2fsprogs git ifupdown-ng linux-virt openssl \
     && mv /tmp/alpine-repositories /etc/apk/repositories
-COPY runner/deployee_runner.py runner/mobile_api.py /opt/deployee/runner/
+COPY --from=gobuilder --chmod=755 /out/deployee-runner-bin /usr/local/bin/deployee-runner-bin
+COPY --from=gobuilder --chmod=755 /out/mobile-api /usr/local/bin/mobile-api
 COPY runner/phone/start.sh /opt/deployee/runner/phone/
 COPY --chmod=755 runner/phone/headless/guest-runner.sh /usr/local/bin/deployee-runner
 COPY --chmod=755 runner/phone/headless/deployee-runner.initd /etc/init.d/deployee-runner

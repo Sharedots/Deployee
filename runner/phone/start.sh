@@ -17,4 +17,7 @@ if [ ! -f "$cert" ] || [ ! -f "$key" ]; then
         -addext 'subjectAltName=IP:127.0.0.1' -keyout "$key" -out "$cert"
 fi
 
-exec python3 -m runner.mobile_api "$1" --state "$state" --phone-tls "$cert" "$key"
+if command -v mobile-api >/dev/null 2>&1; then
+    exec mobile-api "$1" --state "$state" --phone-tls "$cert" "$key"
+fi
+exec go run -C /opt/deployee/runner ./cmd/mobile-api "$1" --state "$state" --phone-tls "$cert" "$key"

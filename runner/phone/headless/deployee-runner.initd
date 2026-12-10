@@ -2,8 +2,8 @@
 
 name="deployee-runner"
 description="DePloyee managed Docker runner API and workload proxy"
-command="/usr/bin/python3"
-command_args="-m runner.mobile_api --projects-dir /var/lib/deployee/projects --state /var/lib/deployee/runner --port 9731 --workload-port 18080 --phone-tls /var/lib/deployee/runner/phone-cert.pem /var/lib/deployee/runner/phone-key.pem"
+command="/usr/local/bin/mobile-api"
+command_args="--projects-dir /var/lib/deployee/projects --state /var/lib/deployee/runner --port 9731 --workload-port 18080 --phone-tls /var/lib/deployee/runner/phone-cert.pem /var/lib/deployee/runner/phone-key.pem"
 command_background="yes"
 directory="/opt/deployee"
 pidfile="/run/deployee-runner.pid"
