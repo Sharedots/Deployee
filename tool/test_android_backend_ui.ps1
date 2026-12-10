@@ -20,8 +20,10 @@ function Get-Layout {
 }
 
 function Find-Control($Layout, [string]$Label) {
+    $exact = $Layout.SelectSingleNode("//node[@package='com.deployee.app' and (@text='$Label' or @content-desc='$Label')]")
+    if ($exact) { return $exact }
     return $Layout.SelectSingleNode("//node[@package='com.deployee.app' and " +
-        "(@text='$Label' or @content-desc='$Label' or starts-with(normalize-space(@content-desc), '$Label '))]")
+        "starts-with(normalize-space(@content-desc), '$Label ')]")
 }
 
 function Tap-Control($Layout, [string]$Label) {
@@ -64,7 +66,7 @@ try {
     }
     Tap-Control $layout 'This phone'
     $layout = Get-Layout
-    if (!(Find-Control $layout 'Set up on-device Docker')) { throw 'On-device Docker panel did not appear.' }
+    if (!(Find-Control $layout 'Set up Docker on this phone')) { throw 'On-device Docker panel did not appear.' }
 
     $size = @(Invoke-Adb shell wm size)[-1]
     $display = [regex]::Match($size, '(\d+)x(\d+)')
@@ -73,6 +75,12 @@ try {
     $height = [int]$display.Groups[2].Value
     Invoke-Adb shell input swipe $x ([int]($height * 0.7)) $x ([int]($height * 0.35)) 350 | Out-Null
     $layout = Get-Layout
+    if (Find-Control $layout 'Manual runner pairing') {
+        Tap-Control $layout 'Manual runner pairing'
+        $layout = Get-Layout
+        Invoke-Adb shell input swipe $x ([int]($height * 0.7)) $x ([int]($height * 0.35)) 350 | Out-Null
+        $layout = Get-Layout
+    }
     if (!(Find-Control $layout 'Connect runner')) { throw 'The connect control is inaccessible after the swipe.' }
     Invoke-Adb shell input keyevent KEYCODE_BACK | Out-Null
     $layout = Get-Layout
