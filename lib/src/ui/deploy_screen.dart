@@ -169,7 +169,7 @@ class _DeployScreenState extends State<_DeployScreen> {
         children: [
           const _Heading(
             'New deployment',
-            'Deploy static sites directly or run ARM64 Docker services on this device.',
+            'Static sites or ARM64 containers.',
           ),
           const SizedBox(height: 16),
           TactilePress(
@@ -203,7 +203,7 @@ class _DeployScreenState extends State<_DeployScreen> {
                           ),
                           SizedBox(height: 2),
                           Text(
-                            'Configure and manage your Docker runner',
+                            'Docker VM & remote runners',
                             style: TextStyle(
                               color: ConsoleTokens.textSecondary,
                               fontSize: 12,
@@ -269,12 +269,22 @@ class _DeployScreenState extends State<_DeployScreen> {
                           ),
                         ),
                         const SizedBox(height: 10),
-                        TactilePress(
-                          onTap: _opening ? null : _fromUrl,
-                          child: FilledButton(
-                            onPressed: _opening ? null : _fromUrl,
-                            child: Text(
-                              _opening ? 'Looking up repository…' : 'Continue',
+                        SizedBox(
+                          width: double.infinity,
+                          child: TactilePress(
+                            onTap: _opening ? null : _fromUrl,
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: FilledButton.icon(
+                                onPressed: _opening ? null : _fromUrl,
+                                icon: const Icon(
+                                  Icons.arrow_forward_rounded,
+                                  size: 16,
+                                ),
+                                label: Text(
+                                  _opening ? 'Resolving…' : 'Continue',
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -298,25 +308,28 @@ class _DeployScreenState extends State<_DeployScreen> {
                   if (!signedIn)
                     ConsoleCard(
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           const Text(
-                            'Connect GitHub to browse public and private repositories you can access.',
+                            'Connect GitHub to list your repositories.',
                             style: ConsoleTokens.bodyMuted,
                           ),
                           const SizedBox(height: 12),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              await widget.connect();
-                              if (engine.auth.token != null) {
-                                await _load(reset: true);
-                              }
-                            },
-                            icon: const Icon(
-                              Icons.account_circle_outlined,
-                              size: 16,
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: () async {
+                                await widget.connect();
+                                if (engine.auth.token != null) {
+                                  await _load(reset: true);
+                                }
+                              },
+                              icon: const Icon(
+                                Icons.code_rounded,
+                                size: 16,
+                              ),
+                              label: const Text('Continue with GitHub'),
                             ),
-                            label: const Text('Continue with GitHub'),
                           ),
                         ],
                       ),
@@ -490,12 +503,21 @@ class _DeployScreenState extends State<_DeployScreen> {
                       ),
                     ],
                     const SizedBox(height: 12),
-                    TactilePress(
-                      onTap: _openImageBackend,
-                      child: FilledButton.icon(
-                        onPressed: _openImageBackend,
-                        icon: const Icon(Icons.dns_outlined, size: 16),
-                        label: const Text('Continue to Docker deploy'),
+                    SizedBox(
+                      width: double.infinity,
+                      child: TactilePress(
+                        onTap: _openImageBackend,
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            onPressed: _openImageBackend,
+                            icon: const Icon(
+                              Icons.inventory_2_outlined,
+                              size: 16,
+                            ),
+                            label: const Text('Continue to Docker deploy'),
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -570,14 +592,17 @@ class _TemplateCard extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        Align(
-          alignment: Alignment.centerRight,
+        SizedBox(
+          width: double.infinity,
           child: TactilePress(
             onTap: onDeploy,
-            child: FilledButton.icon(
-              onPressed: onDeploy,
-              icon: const Icon(Icons.rocket_launch_outlined, size: 15),
-              label: const Text('Deploy template'),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: onDeploy,
+                icon: const Icon(Icons.rocket_launch_outlined, size: 15),
+                label: const Text('Deploy template'),
+              ),
             ),
           ),
         ),

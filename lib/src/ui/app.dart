@@ -228,14 +228,6 @@ class _HomeState extends State<_Home> {
                       const SizedBox(width: 6),
                     ],
                     InkWell(
-                      onTap: _openBackend,
-                      borderRadius: BorderRadius.circular(
-                        ConsoleTokens.radiusSm,
-                      ),
-                      child: const ConsoleChip('Docker'),
-                    ),
-                    const SizedBox(width: 6),
-                    InkWell(
                       onTap: () => _select(1),
                       borderRadius: BorderRadius.circular(
                         ConsoleTokens.radiusSm,
@@ -506,7 +498,7 @@ class _Overview extends StatelessWidget {
         children: [
           const _Heading(
             'Overview',
-            'Self-host static sites and ARM64 Docker services from this device.',
+            'On-device static & container hosting.',
           ),
           const SizedBox(height: 16),
           ConsoleCard(
@@ -545,7 +537,7 @@ class _Overview extends StatelessWidget {
                     alignment: Alignment.centerLeft,
                     child: Text(
                       amount == 0
-                          ? 'Deploy a website or backend'
+                          ? 'Ready to deploy'
                           : '$amount hosted ${amount == 1 ? 'site' : 'sites'}',
                       style: const TextStyle(
                         fontSize: 22,
@@ -558,30 +550,39 @@ class _Overview extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   amount == 0
-                      ? 'Paste a GitHub repository URL, choose a container image, or launch a 1-click ARM64 template.'
-                      : 'Foreground hosting remains active when you lock the screen or leave DePloyee.',
+                      ? 'Static sites or ARM64 Docker services.'
+                      : 'Foreground service active.',
                   style: ConsoleTokens.bodyMuted,
                 ),
                 const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    TactilePress(
-                      onTap: deploy,
+                SizedBox(
+                  width: double.infinity,
+                  child: TactilePress(
+                    onTap: deploy,
+                    child: SizedBox(
+                      width: double.infinity,
                       child: FilledButton.icon(
                         onPressed: deploy,
-                        icon: const Icon(Icons.arrow_upward, size: 16),
+                        icon: const Icon(
+                          Icons.rocket_launch_outlined,
+                          size: 16,
+                        ),
                         label: const Text('New deployment'),
                       ),
                     ),
-                    if (amount > 0)
-                      OutlinedButton(
-                        onPressed: projects,
-                        child: const Text('Manage sites'),
-                      ),
-                  ],
+                  ),
                 ),
+                if (amount > 0) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: projects,
+                      icon: const Icon(Icons.layers_outlined, size: 16),
+                      label: const Text('Manage sites'),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -809,7 +810,7 @@ class _Activity extends StatelessWidget {
       children: [
         const _Heading(
           'Activity',
-          'Deployment steps and tunnel events from this session.',
+          'Session deploys and tunnel events.',
         ),
         const SizedBox(height: 16),
         ConsoleCard(
@@ -886,7 +887,7 @@ class _Settings extends StatelessWidget {
         children: [
           const _Heading(
             'Settings',
-            'Manage your GitHub connection and Android hosting environment.',
+            'GitHub auth and device power.',
           ),
           const SizedBox(height: 18),
           const ConsoleSectionHeader('GitHub account'),

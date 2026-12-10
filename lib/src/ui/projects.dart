@@ -35,7 +35,7 @@ class _Projects extends StatelessWidget {
         children: [
           const _Heading(
             'Projects',
-            'Manage websites and saved revisions on this device.',
+            'Saved sites and revisions.',
           ),
           if (totalCount > 0) ...[
             const SizedBox(height: 12),
@@ -66,14 +66,26 @@ class _Projects extends StatelessWidget {
                 const ConsoleSectionHeader('No projects yet'),
                 const SizedBox(height: 8),
                 const Text(
-                  'Deploy a static or prebuilt website from GitHub.',
+                  'Deploy a repository from GitHub.',
                   style: ConsoleTokens.bodyMuted,
                 ),
                 const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: deploy,
-                  icon: const Icon(Icons.add, size: 16),
-                  label: const Text('New deployment'),
+                SizedBox(
+                  width: double.infinity,
+                  child: TactilePress(
+                    onTap: deploy,
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: deploy,
+                        icon: const Icon(
+                          Icons.rocket_launch_outlined,
+                          size: 16,
+                        ),
+                        label: const Text('New deployment'),
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),
