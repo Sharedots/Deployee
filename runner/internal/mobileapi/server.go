@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"deployee.local/runner/internal/runner"
+	"deployee.local/runner/internal/tunnel"
 )
 
 func sendJSON(w http.ResponseWriter, status int, body any) {
@@ -31,6 +33,11 @@ func sendJSON(w http.ResponseWriter, status int, body any) {
 
 // NewAPIHandler builds the authenticated /v1/* HTTP handler.
 func NewAPIHandler(manager *MobileRunner, token string, projectManager *ProjectManager) http.Handler {
+	return NewAPIHandlerWithTunnel(manager, token, projectManager, nil)
+}
+
+// NewAPIHandlerWithTunnel builds the authenticated /v1/* HTTP handler with optional Cloudflare tunnel supervision.
+func NewAPIHandlerWithTunnel(manager *MobileRunner, token string, projectManager *ProjectManager, tunnelMgr *tunnel.Manager) http.Handler {
 	expectedAuth := []byte("Bearer " + token)
 	resolveTarget := func(queryProject, bodyProject string) (string, *MobileRunner, error) {
 		if projectManager == nil {
@@ -88,6 +95,12 @@ func NewAPIHandler(manager *MobileRunner, token string, projectManager *ProjectM
 					return
 				}
 				sendJSON(w, http.StatusOK, res)
+			case "/v1/tunnel/status":
+				if tunnelMgr == nil {
+					sendJSON(w, http.StatusOK, tunnel.Status{State: "stopped", Mode: tunnel.ModeQuick, Available: false})
+					return
+				}
+				sendJSON(w, http.StatusOK, tunnelMgr.Status())
 			default:
 				sendJSON(w, http.StatusNotFound, map[string]string{"error": "Unknown runner endpoint."})
 			}
@@ -166,12 +179,59 @@ func NewAPIHandler(manager *MobileRunner, token string, projectManager *ProjectM
 				}
 				sendJSON(w, http.StatusAccepted, map[string]string{"job": "running"})
 			case "/v1/stop":
+				if tunnelMgr != nil {
+					tunnelMgr.Stop()
+				}
 				res, err := target.StopActive()
 				if err != nil {
 					sendJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Runner operation could not be started."})
 					return
 				}
 				sendJSON(w, http.StatusOK, res)
+			case "/v1/tunnel/stop":
+				if tunnelMgr == nil {
+					sendJSON(w, http.StatusOK, tunnel.Status{State: "stopped", Mode: tunnel.ModeQuick, Available: false})
+					return
+				}
+				sendJSON(w, http.StatusOK, tunnelMgr.Stop())
+			case "/v1/tunnel/start":
+				if tunnelMgr == nil || !tunnelMgr.Available() {
+					sendJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Cloudflare tunnel binary (cloudflared) is not installed on this runner."})
+					return
+				}
+				workloadPort := 0
+				if projectManager != nil {
+					activePort := projectManager.ActiveHostPort()
+					if activePort == nil {
+						sendJSON(w, http.StatusBadRequest, map[string]string{"error": "Deploy a backend workload before starting a public HTTPS tunnel."})
+						return
+					}
+					if projectManager.WorkloadPort > 0 {
+						workloadPort = projectManager.WorkloadPort
+					} else {
+						workloadPort = *activePort
+					}
+				} else if target != nil {
+					state, readErr := runner.ReadState(filepath.Join(target.State, "releases.json"))
+					if readErr != nil || state.Active == nil || state.Active.HostPort <= 0 {
+						sendJSON(w, http.StatusBadRequest, map[string]string{"error": "Deploy a backend workload before starting a public HTTPS tunnel."})
+						return
+					}
+					workloadPort = state.Active.HostPort
+				}
+				modeStr, _ := data["mode"].(string)
+				tokStr, _ := data["token"].(string)
+				domStr, _ := data["custom_domain"].(string)
+				st, startErr := tunnelMgr.Start(workloadPort, tunnel.StartOptions{
+					Mode:         tunnel.Mode(modeStr),
+					Token:        tokStr,
+					CustomDomain: domStr,
+				})
+				if startErr != nil {
+					sendJSON(w, http.StatusBadRequest, map[string]string{"error": RedactSecrets(startErr.Error())})
+					return
+				}
+				sendJSON(w, http.StatusOK, st)
 			default:
 				sendJSON(w, http.StatusNotFound, map[string]string{"error": "Unknown runner endpoint."})
 			}
@@ -184,13 +244,18 @@ func NewAPIHandler(manager *MobileRunner, token string, projectManager *ProjectM
 
 // MakeServer constructs the HTTP/HTTPS control-plane server.
 func MakeServer(port int, manager *MobileRunner, token string, tlsConfig *tls.Config, projectManager *ProjectManager) *http.Server {
+	return MakeServerWithTunnel(port, manager, token, tlsConfig, projectManager, nil)
+}
+
+// MakeServerWithTunnel constructs the control-plane server with optional tunnel supervision.
+func MakeServerWithTunnel(port int, manager *MobileRunner, token string, tlsConfig *tls.Config, projectManager *ProjectManager, tunnelMgr *tunnel.Manager) *http.Server {
 	host := "127.0.0.1"
 	if tlsConfig != nil {
 		host = "0.0.0.0"
 	}
 	return &http.Server{
 		Addr:              fmt.Sprintf("%s:%d", host, port),
-		Handler:           NewAPIHandler(manager, token, projectManager),
+		Handler:           NewAPIHandlerWithTunnel(manager, token, projectManager, tunnelMgr),
 		TLSConfig:         tlsConfig,
 		ReadHeaderTimeout: 8 * time.Second,
 	}

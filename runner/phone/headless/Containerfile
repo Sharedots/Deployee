@@ -11,8 +11,11 @@ FROM alpine:3.23 AS guest
 ARG ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine
 RUN cp /etc/apk/repositories /tmp/alpine-repositories \
     && printf '%s/v3.23/main\n%s/v3.23/community\n' "$ALPINE_MIRROR" "$ALPINE_MIRROR" > /etc/apk/repositories \
-    && apk add --no-cache alpine-base ca-certificates docker docker-cli-buildx \
+    && apk add --no-cache alpine-base ca-certificates curl docker docker-cli-buildx \
        e2fsprogs git ifupdown-ng linux-virt openssl \
+    && curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64" \
+       -o /usr/local/bin/cloudflared \
+    && chmod 755 /usr/local/bin/cloudflared \
     && mv /tmp/alpine-repositories /etc/apk/repositories
 COPY --from=gobuilder --chmod=755 /out/deployee-runner-bin /usr/local/bin/deployee-runner-bin
 COPY --from=gobuilder --chmod=755 /out/mobile-api /usr/local/bin/mobile-api

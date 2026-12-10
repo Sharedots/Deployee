@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"deployee.local/runner/internal/mobileapi"
+	"deployee.local/runner/internal/tunnel"
 )
 
 func main() {
@@ -141,7 +142,10 @@ func run(rawArgs []string) int {
 		}()
 	}
 
-	srv := mobileapi.MakeServer(*portFlag, manager, token, tlsConfig, projectManager)
+	tunnelMgr := tunnel.NewManager("")
+	defer tunnelMgr.Stop()
+
+	srv := mobileapi.MakeServerWithTunnel(*portFlag, manager, token, tlsConfig, projectManager, tunnelMgr)
 	ln, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Could not listen on %s: %v\n", srv.Addr, err)
