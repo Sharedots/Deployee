@@ -51,7 +51,7 @@ void main() {
       expect(find.text('New deployment'), findsOneWidget);
       await tester.tap(find.text('New deployment'));
       await tester.pumpAndSettle();
-      expect(find.text('Public repository URL'), findsOneWidget);
+      expect(find.text('PUBLIC REPOSITORY URL'), findsOneWidget);
       await tester.drag(find.byType(ListView).first, const Offset(0, -260));
       await tester.pumpAndSettle();
       expect(find.text('Continue with GitHub'), findsOneWidget);
@@ -71,7 +71,7 @@ void main() {
     );
     await tester.tap(find.text('Projects'));
     await tester.pumpAndSettle();
-    expect(find.text('No projects yet'), findsOneWidget);
+    expect(find.text('NO PROJECTS YET'), findsOneWidget);
     await tester.tap(find.text('Deploy'));
     await tester.pumpAndSettle();
     expect(find.text('https://github.com/test/site'), findsOneWidget);
@@ -113,15 +113,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Backend deployments'));
     await tester.pumpAndSettle();
-    expect(find.text('Where should Docker run?'), findsOneWidget);
-    expect(find.text('On-device Docker'), findsOneWidget);
+    expect(find.text('WHERE SHOULD DOCKER RUN?'), findsOneWidget);
+    expect(find.text('ON-DEVICE DOCKER'), findsOneWidget);
     expect(find.text('Set up Docker on this phone'), findsOneWidget);
     await tester.tap(find.text('Manual runner pairing'));
     await tester.pumpAndSettle();
     expect(find.text('Certificate fingerprint'), findsOneWidget);
     await tester.tap(find.text('Remote host'));
     await tester.pumpAndSettle();
-    expect(find.text('On-device Docker'), findsNothing);
+    expect(find.text('ON-DEVICE DOCKER'), findsNothing);
     expect(find.text('Certificate fingerprint'), findsNothing);
     await tester.enterText(
       find.byType(TextField).first,
@@ -132,7 +132,7 @@ void main() {
     expect(find.text('Enter an HTTPS runner address.'), findsOneWidget);
     await tester.tap(find.text('This phone'));
     await tester.pumpAndSettle();
-    expect(find.text('On-device Docker'), findsOneWidget);
+    expect(find.text('ON-DEVICE DOCKER'), findsOneWidget);
     expect(find.text('Enter an HTTPS runner address.'), findsNothing);
   });
 
@@ -151,8 +151,12 @@ void main() {
     await tester.tap(find.text('Deploy'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    await tester.scrollUntilVisible(find.text('Public repository URL'), 100);
-    expect(find.text('Public repository URL'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('PUBLIC REPOSITORY URL'),
+      100,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('PUBLIC REPOSITORY URL'), findsOneWidget);
   });
 
   testWidgets('reports Android battery settings and opens the system control', (
