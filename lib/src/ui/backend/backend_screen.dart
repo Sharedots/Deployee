@@ -1,5 +1,7 @@
 part of '../app.dart';
 
+enum PublicTunnelMode { auto, cloudflareNamed, pinggy }
+
 class _BackendScreen extends StatefulWidget {
   const _BackendScreen({
     this.engine,
@@ -70,6 +72,10 @@ class _BackendScreenState extends State<_BackendScreen> {
   Uri? _publicUrl;
   bool _publicEnabled = false;
   bool _publicVerifying = false;
+  PublicTunnelMode _tunnelMode = PublicTunnelMode.auto;
+  String? _activeTunnelLabel;
+  final _cfToken = TextEditingController();
+  final _cfDomain = TextEditingController();
 
   bool _loading = true;
   bool _working = false;
@@ -550,10 +556,57 @@ class _BackendScreenState extends State<_BackendScreen> {
       _error = null;
     });
     try {
-      final tunnel = PinggyProvider(workloadPort);
-      _tunnel = tunnel;
-      final url = await tunnel.connect();
-      final verified = await _verifyPublicUrl(url);
+      Uri? url;
+      String? label;
+      var alreadyVerified = false;
+
+      if (_tunnelMode != PublicTunnelMode.pinggy && _runner != null) {
+        try {
+          final payload = <String, Object?>{
+            'mode': _tunnelMode == PublicTunnelMode.cloudflareNamed
+                ? 'named'
+                : 'quick',
+          };
+          if (_tunnelMode == PublicTunnelMode.cloudflareNamed) {
+            final tok = _cfToken.text.trim();
+            if (tok.isEmpty) {
+              throw const FormatException(
+                'Enter your Cloudflare Tunnel token.',
+              );
+            }
+            payload['token'] = tok;
+            final dom = _cfDomain.text.trim();
+            if (dom.isNotEmpty) {
+              payload['custom_domain'] = dom;
+            }
+          }
+          final res = await _runner!.request('tunnel/start', payload);
+          final rawUrl = res['url'] as String?;
+          if (rawUrl != null && rawUrl.isNotEmpty) {
+            url = Uri.tryParse(rawUrl);
+          }
+          alreadyVerified = res['verified'] == true;
+          label = _tunnelMode == PublicTunnelMode.cloudflareNamed
+              ? 'Cloudflare Custom'
+              : 'Cloudflare Quick';
+        } on FormatException catch (err) {
+          final isUnavailable =
+              err.message.contains('not installed') ||
+              err.message.contains('Unknown runner endpoint');
+          if (_tunnelMode == PublicTunnelMode.cloudflareNamed || !isUnavailable) {
+            rethrow;
+          }
+        }
+      }
+
+      if (url == null) {
+        final tunnel = PinggyProvider(workloadPort);
+        _tunnel = tunnel;
+        url = await tunnel.connect();
+        label = 'Pinggy';
+      }
+
+      final verified = alreadyVerified || await _verifyPublicUrl(url);
       if (!verified) {
         throw const FormatException(
           'Public HTTPS tunnel opened but did not serve the active release.',
@@ -562,6 +615,7 @@ class _BackendScreenState extends State<_BackendScreen> {
       if (mounted) {
         setState(() {
           _publicUrl = url;
+          _activeTunnelLabel = label;
           _publicVerifying = false;
         });
       }
@@ -569,7 +623,7 @@ class _BackendScreenState extends State<_BackendScreen> {
       await _stopPublicTunnel();
       if (mounted) {
         setState(() {
-          _error = redactSecrets(_errorMessage(err));
+          _error = redactSecrets(_errorMessage(err), [_cfToken.text.trim()]);
           _publicVerifying = false;
         });
       }
@@ -601,10 +655,14 @@ class _BackendScreenState extends State<_BackendScreen> {
       setState(() {
         _publicEnabled = false;
         _publicUrl = null;
+        _activeTunnelLabel = null;
         _publicVerifying = false;
       });
     }
     await tunnel?.close();
+    if (_runner != null) {
+      unawaited(_runner!.request('tunnel/stop', {}).catchError((_) => <String, dynamic>{}));
+    }
   }
 
   @override
@@ -618,6 +676,8 @@ class _BackendScreenState extends State<_BackendScreen> {
     _environment.dispose();
     _envKey.dispose();
     _envValue.dispose();
+    _cfToken.dispose();
+    _cfDomain.dispose();
     for (final controller in _fields.values) {
       controller.dispose();
     }
@@ -1151,14 +1211,81 @@ class _BackendScreenState extends State<_BackendScreen> {
                 subtitle: Text(
                   _publicVerifying
                       ? 'Opening & verifying public HTTPS tunnel…'
-                      : 'Optional · exposes workload port only',
+                      : 'Cloudflare (no 60m limit) with Pinggy fallback · workload port only',
                   style: const TextStyle(fontSize: 12),
                 ),
               ),
+              if (!_publicEnabled) ...[
+                SegmentedButton<PublicTunnelMode>(
+                  segments: const [
+                    ButtonSegment(
+                      value: PublicTunnelMode.auto,
+                      label: Text('Auto'),
+                    ),
+                    ButtonSegment(
+                      value: PublicTunnelMode.cloudflareNamed,
+                      label: Text('CF Custom'),
+                    ),
+                    ButtonSegment(
+                      value: PublicTunnelMode.pinggy,
+                      label: Text('Pinggy'),
+                    ),
+                  ],
+                  selected: {_tunnelMode},
+                  onSelectionChanged: _working
+                      ? null
+                      : (val) => setState(() => _tunnelMode = val.first),
+                ),
+                if (_tunnelMode == PublicTunnelMode.cloudflareNamed) ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _cfToken,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Cloudflare Tunnel Token',
+                      hintText: 'eyJhIjoi…',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _cfDomain,
+                    decoration: const InputDecoration(
+                      labelText: 'Custom Domain (optional)',
+                      hintText: 'https://api.example.com',
+                    ),
+                  ),
+                ],
+              ],
               if (_publicUrl != null) ...[
-                SelectableText(
-                  _publicUrl.toString(),
-                  style: ConsoleTokens.mono.copyWith(color: ConsoleTokens.live),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    if (_activeTunnelLabel != null) ...[
+                      ConsoleBadge(
+                        _activeTunnelLabel!,
+                        ConsoleTokens.live,
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: SelectableText(
+                        _publicUrl.toString(),
+                        style: ConsoleTokens.mono.copyWith(
+                          color: ConsoleTokens.live,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(
+                          ClipboardData(text: _publicUrl.toString()),
+                        );
+                        _message(context, 'Public HTTPS URL copied.');
+                      },
+                      icon: const Icon(Icons.copy, size: 15),
+                      label: const Text('Copy'),
+                    ),
+                  ],
                 ),
               ],
             ],

@@ -111,5 +111,9 @@ String redactSecrets(String text, [Iterable<String?> secrets = const []]) {
     RegExp(r'\b(gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,})'),
     '[REDACTED]',
   );
+  result = result.replaceAllMapped(
+    RegExp(r'(TUNNEL_TOKEN=|--token[=\s]+)[A-Za-z0-9_=-]{12,}', caseSensitive: false),
+    (m) => '${m[1]}[REDACTED]',
+  );
   return result;
 }
