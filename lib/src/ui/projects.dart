@@ -12,107 +12,183 @@ String _projectState(DeploymentEngine engine, Project project) {
 }
 
 Color _projectColor(String state) => switch (state) {
-  'Public HTTPS' || 'Local' => _green,
-  'Deploying' || 'Starting' => _sky,
-  'Reconnecting' || 'Deploy failed' => _amber,
-  _ => _muted,
+  'Public HTTPS' || 'Local' => ConsoleTokens.live,
+  'Deploying' || 'Starting' || 'Reconnecting' => ConsoleTokens.booting,
+  'Deploy failed' => ConsoleTokens.error,
+  _ => ConsoleTokens.textMuted,
 };
 
 class _Projects extends StatelessWidget {
   const _Projects(this.engine, this.deploy);
   final DeploymentEngine engine;
   final VoidCallback deploy;
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: engine,
     builder: (_, _) => ListView(
-      padding: const EdgeInsets.fromLTRB(20, 22, 20, 24),
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
       children: [
         const _Heading(
           'Projects',
           'Manage websites and saved revisions on this device.',
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 16),
         if (engine.projects.isEmpty)
-          _Panel(
+          ConsoleCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const _Section('No projects yet'),
+                const ConsoleSectionHeader('No projects yet'),
                 const SizedBox(height: 8),
                 const Text(
                   'Deploy a static or prebuilt website from GitHub.',
-                  style: _mutedStyle,
+                  style: ConsoleTokens.bodyMuted,
                 ),
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   onPressed: deploy,
-                  icon: const Icon(Icons.add),
+                  icon: const Icon(Icons.add, size: 16),
                   label: const Text('New deployment'),
                 ),
               ],
             ),
           ),
-        for (final project in engine.projects)
+        for (final entry in engine.projects.indexed)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: _Panel(
-              child: InkWell(
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => _ProjectDetails(engine, project),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.layers_outlined,
-                          color: _sky,
-                          size: 21,
-                        ),
-                        const SizedBox(width: 9),
-                        Expanded(
-                          child: Text(
-                            project.repository,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const Icon(Icons.chevron_right),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 7,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        _Status(
-                          _projectState(engine, project),
-                          _projectColor(_projectState(engine, project)),
-                        ),
-                        Text(
-                          [
-                            project.branch,
-                            if (project.revision != null)
-                              project.revision!.framework,
-                          ].join(' · '),
-                          style: _mono.copyWith(color: _muted),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
+            child: StaggeredReveal(
+              index: entry.$1,
+              child: _ProjectRow(engine: engine, project: entry.$2),
             ),
           ),
       ],
     ),
   );
+}
+
+class _ProjectRow extends StatelessWidget {
+  const _ProjectRow({required this.engine, required this.project});
+
+  final DeploymentEngine engine;
+  final Project project;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = _projectState(engine, project);
+    final color = _projectColor(state);
+    final site = engine.sites[project.id];
+    final revision = project.revision;
+    final busy = engine.busy(project);
+    final live = state == 'Public HTTPS' || state == 'Local';
+    final url = site?.publicUrl ?? site?.loopback;
+
+    return ConsoleCard(
+      padding: EdgeInsets.zero,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(ConsoleTokens.radiusMd),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => _ProjectDetails(engine, project),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  PulsingDot(color: color, active: live, size: 8),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      project.repository,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ConsoleBadge(state, color, pulse: live),
+                  const SizedBox(width: 4),
+                  const Icon(
+                    Icons.chevron_right,
+                    size: 18,
+                    color: ConsoleTokens.textMuted,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  ConsoleChip(project.branch),
+                  if (revision != null)
+                    ConsoleChip(revision.sha.substring(0, 8)),
+                  if (revision != null) ConsoleChip(revision.framework),
+                  if (site != null) ConsoleChip(':${site.server.port}'),
+                ],
+              ),
+              if (url != null || revision != null) ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    if (url != null)
+                      Expanded(
+                        child: Text(
+                          url.toString(),
+                          style: ConsoleTokens.mono.copyWith(
+                            fontSize: 11,
+                            color: ConsoleTokens.live,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      )
+                    else
+                      const Spacer(),
+                    if (site == null && revision != null)
+                      OutlinedButton.icon(
+                        onPressed: busy
+                            ? null
+                            : () => _perform(
+                                context,
+                                () => engine.start(project),
+                              ),
+                        icon: const Icon(Icons.play_arrow, size: 15),
+                        label: const Text('Start'),
+                      ),
+                    if (site != null) ...[
+                      if (url != null) ...[
+                        IconButton(
+                          tooltip: 'Open',
+                          onPressed: () => _open(context, url),
+                          icon: const Icon(Icons.open_in_new, size: 17),
+                        ),
+                      ],
+                      ConsoleDangerButton(
+                        label: 'Stop',
+                        onPressed: busy
+                            ? null
+                            : () => _perform(
+                                context,
+                                () => engine.stop(project),
+                              ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _ProjectDetails extends StatelessWidget {
@@ -155,6 +231,8 @@ class _ProjectDetails extends StatelessWidget {
       final revision = project.revision;
       final job = engine.job(project);
       final state = _projectState(engine, project);
+      final color = _projectColor(state);
+      final live = state == 'Public HTTPS' || state == 'Local';
       final busy = engine.busy(project);
       final lan = site == null
           ? null
@@ -170,20 +248,25 @@ class _ProjectDetails extends StatelessWidget {
         appBar: AppBar(title: const Text('Project')),
         body: SafeArea(
           child: ListView(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.all(16),
             children: [
               _Heading(
                 project.repository,
                 '${project.branch} · ${revision?.framework ?? 'Awaiting a website revision'}',
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Align(
                 alignment: Alignment.centerLeft,
-                child: _Status(state, _projectColor(state)),
+                child: ConsoleBadge(state, color, pulse: live),
               ),
-              const SizedBox(height: 15),
+              const SizedBox(height: 14),
               if (site?.publicUrl case final publicUrl?) ...[
-                _Links(engine, publicUrl, title: 'Public HTTPS', color: _green),
+                _Links(
+                  engine,
+                  publicUrl,
+                  title: 'Public HTTPS',
+                  color: ConsoleTokens.live,
+                ),
                 const SizedBox(height: 10),
               ],
               if (lan != null) ...[
@@ -191,14 +274,14 @@ class _ProjectDetails extends StatelessWidget {
                   engine,
                   lan,
                   title: project.lan ? 'Local network' : 'This device',
-                  color: _sky,
+                  color: ConsoleTokens.textPrimary,
                 ),
                 const SizedBox(height: 10),
               ],
-              _Panel(
+              ConsoleCard(
                 child: Wrap(
-                  spacing: 7,
-                  runSpacing: 4,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     if (site == null && revision != null)
                       FilledButton.icon(
@@ -208,17 +291,16 @@ class _ProjectDetails extends StatelessWidget {
                                 context,
                                 () => engine.start(project),
                               ),
-                        icon: const Icon(Icons.play_arrow),
+                        icon: const Icon(Icons.play_arrow, size: 16),
                         label: const Text('Start'),
                       ),
                     if (site != null) ...[
-                      FilledButton.icon(
+                      ConsoleDangerButton(
+                        label: 'Stop',
                         onPressed: busy
                             ? null
                             : () =>
                                   _perform(context, () => engine.stop(project)),
-                        icon: const Icon(Icons.stop_rounded),
-                        label: const Text('Stop'),
                       ),
                       OutlinedButton(
                         onPressed: busy
@@ -274,16 +356,16 @@ class _ProjectDetails extends StatelessWidget {
                 ),
               ),
               if (job != null) ...[
-                const SizedBox(height: 20),
-                const _Section('Deployment'),
-                const SizedBox(height: 9),
+                const SizedBox(height: 18),
+                const ConsoleSectionHeader('Deployment'),
+                const SizedBox(height: 8),
                 _JobPanel(job),
               ],
               if (revision != null) ...[
-                const SizedBox(height: 20),
-                const _Section('Website'),
-                const SizedBox(height: 9),
-                _Panel(
+                const SizedBox(height: 18),
+                const ConsoleSectionHeader('Website'),
+                const SizedBox(height: 8),
+                ConsoleCard(
                   child: Column(
                     children: [
                       _detail('Commit', revision.sha),
@@ -314,45 +396,43 @@ class _ProjectDetails extends StatelessWidget {
                   ),
                 ),
                 if (site != null && site.requests.isNotEmpty) ...[
-                  const SizedBox(height: 20),
-                  const _Section('Recent requests'),
-                  const SizedBox(height: 9),
-                  _Panel(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (final entry in site.requests.reversed.take(10))
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Text(
-                              '${_time(entry.timestamp)}  ${entry.method.padRight(4)}  ${entry.statusCode}'
-                              '  ${entry.durationMs} ms  ${_bytes(entry.bytesSent)}',
-                              style: _mono.copyWith(
-                                color: entry.isError ? _amber : _muted,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
+                  const SizedBox(height: 18),
+                  const ConsoleSectionHeader('Recent requests'),
+                  const SizedBox(height: 8),
+                  LiveConsole(
+                    title: 'HTTP access log',
+                    content: site.requests.reversed
+                        .take(20)
+                        .map(
+                          (entry) =>
+                              '${_time(entry.timestamp)}  ${entry.method.padRight(4)}  ${entry.statusCode}  ${entry.durationMs}ms  ${_bytes(entry.bytesSent)}',
+                        )
+                        .join('\n'),
                   ),
                 ],
-                const SizedBox(height: 20),
-                const _Section('Revision history'),
-                const SizedBox(height: 9),
-                _Panel(
+                const SizedBox(height: 18),
+                const ConsoleSectionHeader('Revision history'),
+                const SizedBox(height: 8),
+                ConsoleCard(
                   child: Column(
                     children: [
                       for (final entry in project.revisions)
                         ListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: Text(entry.sha.substring(0, 8), style: _mono),
+                          title: Text(
+                            entry.sha.substring(0, 8),
+                            style: ConsoleTokens.mono,
+                          ),
                           subtitle: Text(
                             '${entry.createdAt.toLocal().toString().substring(0, 16)} · ${_bytes(entry.bytes)}',
-                            style: _mutedStyle,
+                            style: ConsoleTokens.bodyMuted,
                           ),
                           trailing: entry.id == project.activeRevision
-                              ? const _Status('Selected', _green)
-                              : TextButton(
+                              ? const ConsoleBadge(
+                                  'Selected',
+                                  ConsoleTokens.live,
+                                )
+                              : OutlinedButton(
                                   onPressed: busy
                                       ? null
                                       : () => _perform(
@@ -366,10 +446,10 @@ class _ProjectDetails extends StatelessWidget {
                   ),
                 ),
               ],
-              const SizedBox(height: 20),
-              const _Section('Project settings'),
-              const SizedBox(height: 9),
-              _Panel(
+              const SizedBox(height: 18),
+              const ConsoleSectionHeader('Project settings'),
+              const SizedBox(height: 8),
+              ConsoleCard(
                 child: Column(
                   children: [
                     SwitchListTile(
@@ -389,13 +469,10 @@ class _ProjectDetails extends StatelessWidget {
                     const Divider(height: 16),
                     Align(
                       alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
+                      child: ConsoleDangerButton(
+                        label: 'Delete project',
+                        icon: Icons.delete_outline,
                         onPressed: busy ? null : () => _delete(context),
-                        icon: const Icon(Icons.delete_outline, color: _red),
-                        label: const Text(
-                          'Delete project',
-                          style: TextStyle(color: _red),
-                        ),
                       ),
                     ),
                   ],
@@ -413,10 +490,14 @@ class _ProjectDetails extends StatelessWidget {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(child: Text(key, style: _mutedStyle)),
+        Expanded(child: Text(key, style: ConsoleTokens.bodyMuted)),
         const SizedBox(width: 9),
         Expanded(
-          child: SelectableText(value, textAlign: TextAlign.end, style: _mono),
+          child: SelectableText(
+            value,
+            textAlign: TextAlign.end,
+            style: ConsoleTokens.mono,
+          ),
         ),
       ],
     ),
@@ -446,45 +527,40 @@ class _ProjectDetails extends StatelessWidget {
 class _JobPanel extends StatelessWidget {
   const _JobPanel(this.job);
   final DeploymentJob job;
+
   @override
-  Widget build(BuildContext context) => _Panel(
+  Widget build(BuildContext context) => ConsoleCard(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            if (!job.finished)
-              const SizedBox.square(
-                dimension: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            else
-              Icon(
-                job.error == null
-                    ? Icons.check_circle_outline
-                    : Icons.error_outline,
-                color: job.error == null ? _green : _amber,
-                size: 19,
-              ),
-            const SizedBox(width: 9),
+            PulsingDot(
+              color: !job.finished
+                  ? ConsoleTokens.booting
+                  : job.error == null
+                  ? ConsoleTokens.live
+                  : ConsoleTokens.error,
+              active: !job.finished,
+              size: 8,
+            ),
+            const SizedBox(width: 10),
             Expanded(
-              child: AnimatedSwitcher(
-                duration: _motion(context, 180),
-                layoutBuilder: (current, previous) => Stack(
-                  alignment: Alignment.centerLeft,
-                  children: [...previous, if (current != null) current],
-                ),
-                child: Text(
-                  job.error == null ? job.stage.label : 'Deployment ended',
+              child: ConsoleSwitcher(
+                child: Align(
                   key: ValueKey((job.stage, job.error)),
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    job.error == null ? job.stage.label : 'Deployment ended',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
                 ),
               ),
             ),
           ],
         ),
         if (!job.finished && job.stage == Stage.download) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           LinearProgressIndicator(
             value: job.downloadSize > 0
                 ? (job.downloaded / job.downloadSize).clamp(0.0, 1.0)
@@ -493,33 +569,14 @@ class _JobPanel extends StatelessWidget {
           const SizedBox(height: 5),
           Text(
             '${_bytes(job.downloaded)}${job.downloadSize > 0 ? ' / ${_bytes(job.downloadSize)}' : ' downloaded'}',
-            style: _mono,
+            style: ConsoleTokens.mono,
           ),
         ],
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(11),
-          decoration: BoxDecoration(
-            color: _background,
-            border: Border.all(color: _border),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          width: double.infinity,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final line in job.logs)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 3),
-                  child: SelectableText(
-                    '› $line',
-                    style: _mono.copyWith(
-                      color: line == job.error ? _amber : _muted,
-                    ),
-                  ),
-                ),
-            ],
-          ),
+        const SizedBox(height: 10),
+        LiveConsole(
+          title: 'Deployment output',
+          content: job.logs.map((line) => '› $line').join('\n'),
+          maxHeight: 200,
         ),
       ],
     ),
@@ -537,44 +594,49 @@ class _Links extends StatelessWidget {
   final Uri link;
   final String title;
   final Color color;
+
   @override
-  Widget build(BuildContext context) => _Panel(
+  Widget build(BuildContext context) => ConsoleCard(
+    borderColor: color.withValues(alpha: 0.30),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Icon(Icons.link, color: color, size: 20),
+            Icon(Icons.link, color: color, size: 17),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                title,
-                style: const TextStyle(fontWeight: FontWeight.w700),
+                title.toUpperCase(),
+                style: ConsoleTokens.sectionHeader.copyWith(color: color),
               ),
             ),
             if (link.scheme == 'https')
-              const Text('Temporary URL', style: _mutedStyle),
+              const ConsoleChip('TEMPORARY URL'),
           ],
         ),
-        const SizedBox(height: 9),
-        SelectableText(link.toString(), style: _mono.copyWith(color: color)),
-        const SizedBox(height: 4),
+        const SizedBox(height: 8),
+        SelectableText(
+          link.toString(),
+          style: ConsoleTokens.mono.copyWith(color: color),
+        ),
+        const SizedBox(height: 8),
         Wrap(
-          spacing: 3,
-          runSpacing: 4,
+          spacing: 6,
+          runSpacing: 6,
           children: [
-            IconButton(
-              tooltip: 'Open website',
+            OutlinedButton.icon(
               onPressed: () => _open(context, link),
-              icon: const Icon(Icons.open_in_new, size: 19),
+              icon: const Icon(Icons.open_in_new, size: 15),
+              label: const Text('Open'),
             ),
-            IconButton(
-              tooltip: 'Copy URL',
+            OutlinedButton.icon(
               onPressed: () => _perform(context, () async {
                 await Clipboard.setData(ClipboardData(text: link.toString()));
                 if (context.mounted) _message(context, 'URL copied.');
               }),
-              icon: const Icon(Icons.content_copy, size: 19),
+              icon: const Icon(Icons.content_copy, size: 15),
+              label: const Text('Copy'),
             ),
             IconButton(
               tooltip: 'Share URL',
@@ -582,7 +644,7 @@ class _Links extends StatelessWidget {
                 context,
                 () => engine.platform.share(link.toString()),
               ),
-              icon: const Icon(Icons.share_outlined, size: 19),
+              icon: const Icon(Icons.share_outlined, size: 18),
             ),
             IconButton(
               tooltip: 'Show QR code',
@@ -601,7 +663,7 @@ class _Links extends StatelessWidget {
                   ),
                 ),
               ),
-              icon: const Icon(Icons.qr_code, size: 19),
+              icon: const Icon(Icons.qr_code, size: 18),
             ),
           ],
         ),

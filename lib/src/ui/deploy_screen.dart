@@ -1,9 +1,12 @@
 part of 'app.dart';
 
+enum _DeploySourceMode { github, image, templates }
+
 class _DeployScreen extends StatefulWidget {
   const _DeployScreen(this.engine, this.connect);
   final DeploymentEngine engine;
   final Future<void> Function() connect;
+
   @override
   State<_DeployScreen> createState() => _DeployScreenState();
 }
@@ -11,7 +14,13 @@ class _DeployScreen extends StatefulWidget {
 class _DeployScreenState extends State<_DeployScreen> {
   final _url = TextEditingController();
   final _search = TextEditingController();
+  final _imageInput = TextEditingController(
+    text: 'nginxinc/nginx-unprivileged:alpine',
+  );
+  final _imagePort = TextEditingController(text: '8080');
+  final _imageHealth = TextEditingController(text: '/');
   final _available = <Repository>[];
+  _DeploySourceMode _mode = _DeploySourceMode.github;
   String? _loadedFor;
   String _sort = 'updated', _visibility = 'all';
   String? _error;
@@ -23,6 +32,9 @@ class _DeployScreenState extends State<_DeployScreen> {
   void dispose() {
     _url.dispose();
     _search.dispose();
+    _imageInput.dispose();
+    _imagePort.dispose();
+    _imageHealth.dispose();
     super.dispose();
   }
 
@@ -106,6 +118,38 @@ class _DeployScreenState extends State<_DeployScreen> {
     ).push(MaterialPageRoute<void>(builder: (_) => _Configure(engine, repo)));
   }
 
+  void _openImageBackend() {
+    final image = _imageInput.text.trim();
+    if (image.isEmpty) {
+      setState(() => _error = 'Enter an ARM64 container image reference.');
+      return;
+    }
+    setState(() => _error = null);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _BackendScreen(
+          engine: engine,
+          initialImage: image,
+          initialPort: _imagePort.text.trim().isEmpty
+              ? '8080'
+              : _imagePort.text.trim(),
+          initialHealthPath: _imageHealth.text.trim().isEmpty
+              ? '/'
+              : _imageHealth.text.trim(),
+        ),
+      ),
+    );
+  }
+
+  void _openTemplate(Arm64Template template) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            _BackendScreen(engine: engine, initialTemplate: template),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: engine,
@@ -113,176 +157,433 @@ class _DeployScreenState extends State<_DeployScreen> {
       final signedIn = engine.auth.token != null;
       final currentListing = _loadedFor == engine.auth.profile?['login'];
       final query = _search.text.trim().toLowerCase();
-      final visible = (currentListing ? _available : const <Repository>[]).where(
-        (repo) =>
-            '${repo.fullName} ${repo.description ?? ''} ${repo.language ?? ''}'
-                .toLowerCase()
-                .contains(query),
-      );
+      final visible = (currentListing ? _available : const <Repository>[])
+          .where(
+            (repo) =>
+                '${repo.fullName} ${repo.description ?? ''} ${repo.language ?? ''}'
+                    .toLowerCase()
+                    .contains(query),
+          );
       return ListView(
-        padding: const EdgeInsets.fromLTRB(20, 22, 20, 26),
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 26),
         children: [
           const _Heading(
             'New deployment',
-            'Host a static site on this phone or deploy a backend to your runner.',
+            'Deploy static sites directly or run ARM64 Docker services on this device.',
           ),
-          const SizedBox(height: 20),
-          _Panel(
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.dns_outlined, color: _accent),
-              title: const Text('Backend deployments'),
-              subtitle: const Text('Configure and manage your Docker runner'),
-              trailing: const Icon(Icons.chevron_right),
+          const SizedBox(height: 16),
+          ConsoleCard(
+            padding: EdgeInsets.zero,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(ConsoleTokens.radiusMd),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => _BackendScreen(engine: engine),
                 ),
               ),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.dns_outlined,
+                      size: 18,
+                      color: ConsoleTokens.textPrimary,
+                    ),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Backend deployments',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Configure and manage your Docker runner',
+                            style: TextStyle(
+                              color: ConsoleTokens.textSecondary,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right,
+                      size: 18,
+                      color: ConsoleTokens.textMuted,
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
           const SizedBox(height: 14),
-          _Panel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const _Section('Public repository URL'),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _url,
-                  keyboardType: TextInputType.url,
-                  autocorrect: false,
-                  textInputAction: TextInputAction.go,
-                  onSubmitted: (_) => _fromUrl(),
-                  decoration: const InputDecoration(
-                    hintText: 'https://github.com/owner/repository',
-                    prefixIcon: Icon(Icons.link_rounded),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                FilledButton(
-                  onPressed: _opening ? null : _fromUrl,
-                  child: Text(_opening ? 'Looking up repository…' : 'Continue'),
-                ),
-              ],
-            ),
+          SegmentedButton<_DeploySourceMode>(
+            segments: const [
+              ButtonSegment(
+                value: _DeploySourceMode.github,
+                label: Text('GitHub Repo'),
+              ),
+              ButtonSegment(
+                value: _DeploySourceMode.image,
+                label: Text('Container Image'),
+              ),
+              ButtonSegment(
+                value: _DeploySourceMode.templates,
+                label: Text('Templates'),
+              ),
+            ],
+            selected: {_mode},
+            onSelectionChanged: (selection) => setState(() {
+              _mode = selection.single;
+              _error = null;
+            }),
           ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(_error!, style: const TextStyle(color: _amber)),
-            ),
-          const SizedBox(height: 22),
-          const _Section('Your repositories'),
-          const SizedBox(height: 10),
-          if (!signedIn)
-            _Panel(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          const SizedBox(height: 14),
+          ConsoleSwitcher(
+            child: switch (_mode) {
+              _DeploySourceMode.github => Column(
+                key: const ValueKey('mode-github'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'Connect GitHub to browse repositories you can access.',
-                    style: _mutedStyle,
+                  ConsoleCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const ConsoleSectionHeader('Public repository URL'),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _url,
+                          keyboardType: TextInputType.url,
+                          autocorrect: false,
+                          textInputAction: TextInputAction.go,
+                          onSubmitted: (_) => _fromUrl(),
+                          decoration: const InputDecoration(
+                            hintText: 'https://github.com/owner/repository',
+                            prefixIcon: Icon(Icons.link_rounded, size: 18),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TactilePress(
+                          onTap: _opening ? null : _fromUrl,
+                          child: FilledButton(
+                            onPressed: _opening ? null : _fromUrl,
+                            child: Text(
+                              _opening ? 'Looking up repository…' : 'Continue',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 11),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      await widget.connect();
-                      if (engine.auth.token != null) await _load(reset: true);
-                    },
-                    icon: const Icon(Icons.account_circle_outlined),
-                    label: const Text('Continue with GitHub'),
-                  ),
+                  if (_error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Text(
+                        _error!,
+                        style: const TextStyle(
+                          color: ConsoleTokens.booting,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 18),
+                  const ConsoleSectionHeader('Your repositories'),
+                  const SizedBox(height: 8),
+                  if (!signedIn)
+                    ConsoleCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Connect GitHub to browse public and private repositories you can access.',
+                            style: ConsoleTokens.bodyMuted,
+                          ),
+                          const SizedBox(height: 12),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              await widget.connect();
+                              if (engine.auth.token != null) {
+                                await _load(reset: true);
+                              }
+                            },
+                            icon: const Icon(
+                              Icons.account_circle_outlined,
+                              size: 16,
+                            ),
+                            label: const Text('Continue with GitHub'),
+                          ),
+                        ],
+                      ),
+                    )
+                  else ...[
+                    TextField(
+                      controller: _search,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        hintText: 'Search loaded repositories',
+                        prefixIcon: Icon(Icons.search, size: 18),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        DropdownButton<String>(
+                          value: _sort,
+                          underline: const SizedBox(),
+                          dropdownColor: ConsoleTokens.elevated,
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'updated',
+                              child: Text('Recently updated'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'full_name',
+                              child: Text('Name'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'created',
+                              child: Text('Newest created'),
+                            ),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) {
+                              _sort = value;
+                              unawaited(_load(reset: true));
+                            }
+                          },
+                        ),
+                        DropdownButton<String>(
+                          value: _visibility,
+                          underline: const SizedBox(),
+                          dropdownColor: ConsoleTokens.elevated,
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'all',
+                              child: Text('All visibility'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'public',
+                              child: Text('Public'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'private',
+                              child: Text('Private'),
+                            ),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) {
+                              _visibility = value;
+                              unawaited(_load(reset: true));
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                    if (_loading && _available.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: LinearProgressIndicator(),
+                      ),
+                    for (final entry in visible.indexed)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: StaggeredReveal(
+                          index: entry.$1,
+                          child: _RepoCard(
+                            entry.$2,
+                            engine,
+                            () => _configure(entry.$2),
+                          ),
+                        ),
+                      ),
+                    if (!_loading && visible.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 14),
+                        child: Text(
+                          'No matching repositories in the loaded results.',
+                          style: ConsoleTokens.bodyMuted,
+                        ),
+                      ),
+                    if (_more || !currentListing)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: OutlinedButton(
+                          onPressed: _loading ? null : _load,
+                          child: Text(
+                            _loading
+                                ? 'Loading…'
+                                : _page == 1
+                                ? 'Load repositories'
+                                : 'Load more repositories',
+                          ),
+                        ),
+                      ),
+                  ],
                 ],
               ),
-            )
-          else ...[
-            TextField(
-              controller: _search,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                hintText: 'Search loaded repositories',
-                prefixIcon: Icon(Icons.search),
-              ),
-            ),
-            Wrap(
-              spacing: 12,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                DropdownButton<String>(
-                  value: _sort,
-                  underline: const SizedBox(),
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'updated',
-                      child: Text('Recently updated'),
+              _DeploySourceMode.image => ConsoleCard(
+                key: const ValueKey('mode-image'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const ConsoleSectionHeader('Prebuilt ARM64 image'),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Pulls a Linux ARM64 OCI image inside the isolated Docker VM and pins its exact digest.',
+                      style: ConsoleTokens.bodyMuted,
                     ),
-                    DropdownMenuItem(value: 'full_name', child: Text('Name')),
-                    DropdownMenuItem(
-                      value: 'created',
-                      child: Text('Newest created'),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _imageInput,
+                      autocorrect: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Image reference',
+                        hintText: 'nginxinc/nginx-unprivileged:alpine',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _imagePort,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                            ],
+                            decoration: const InputDecoration(
+                              labelText: 'Container port',
+                              hintText: '8080',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: _imageHealth,
+                            autocorrect: false,
+                            decoration: const InputDecoration(
+                              labelText: 'Health check path',
+                              hintText: '/',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _error!,
+                        style: const TextStyle(
+                          color: ConsoleTokens.booting,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    TactilePress(
+                      onTap: _openImageBackend,
+                      child: FilledButton.icon(
+                        onPressed: _openImageBackend,
+                        icon: const Icon(Icons.dns_outlined, size: 16),
+                        label: const Text('Continue to Docker deploy'),
+                      ),
                     ),
                   ],
-                  onChanged: (value) {
-                    if (value != null) {
-                      _sort = value;
-                      unawaited(_load(reset: true));
-                    }
-                  },
-                ),
-                DropdownButton<String>(
-                  value: _visibility,
-                  underline: const SizedBox(),
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'all',
-                      child: Text('All visibility'),
-                    ),
-                    DropdownMenuItem(value: 'public', child: Text('Public')),
-                    DropdownMenuItem(value: 'private', child: Text('Private')),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) {
-                      _visibility = value;
-                      unawaited(_load(reset: true));
-                    }
-                  },
-                ),
-              ],
-            ),
-            if (_loading && _available.isEmpty) const LinearProgressIndicator(),
-            for (final repo in visible)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: _RepoCard(repo, engine, () => _configure(repo)),
-              ),
-            if (!_loading && visible.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 14),
-                child: Text(
-                  'No matching repositories in the loaded results.',
-                  style: _mutedStyle,
                 ),
               ),
-            if (_more || !currentListing)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: OutlinedButton(
-                  onPressed: _loading ? null : _load,
-                  child: Text(
-                    _loading
-                        ? 'Loading…'
-                        : _page == 1
-                        ? 'Load repositories'
-                        : 'Load more repositories',
+              _DeploySourceMode.templates => Column(
+                key: const ValueKey('mode-templates'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const ConsoleSectionHeader(
+                    '1-Click ARM64 Templates',
+                    trailing: 'DIGEST-PINNED',
                   ),
-                ),
+                  const SizedBox(height: 8),
+                  for (final entry in curatedArm64Templates.indexed)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: StaggeredReveal(
+                        index: entry.$1,
+                        child: _TemplateCard(
+                          template: entry.$2,
+                          onDeploy: () => _openTemplate(entry.$2),
+                        ),
+                      ),
+                    ),
+                ],
               ),
-          ],
+            },
+          ),
         ],
       );
     },
+  );
+}
+
+class _TemplateCard extends StatelessWidget {
+  const _TemplateCard({required this.template, required this.onDeploy});
+
+  final Arm64Template template;
+  final VoidCallback onDeploy;
+
+  @override
+  Widget build(BuildContext context) => ConsoleCard(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                template.name,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+            ConsoleChip(template.category.toUpperCase()),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(template.tagline, style: ConsoleTokens.bodyMuted),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            ConsoleChip(template.image),
+            ConsoleChip(':${template.port}'),
+            ConsoleChip(template.healthPath),
+            ConsoleChip('${template.cpuCores} CPU · ${template.memoryMib} MiB'),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TactilePress(
+            onTap: onDeploy,
+            child: FilledButton.icon(
+              onPressed: onDeploy,
+              icon: const Icon(Icons.rocket_launch_outlined, size: 15),
+              label: const Text('Deploy template'),
+            ),
+          ),
+        ),
+      ],
+    ),
   );
 }
 
@@ -291,6 +592,7 @@ class _RepoCard extends StatelessWidget {
   final Repository repo;
   final DeploymentEngine engine;
   final VoidCallback open;
+
   @override
   Widget build(BuildContext context) {
     final deployed = engine.projects.where(
@@ -299,53 +601,68 @@ class _RepoCard extends StatelessWidget {
     final live = deployed.any(
       (project) => engine.sites.containsKey(project.id),
     );
-    return _Panel(
+    return ConsoleCard(
+      padding: EdgeInsets.zero,
       child: InkWell(
+        borderRadius: BorderRadius.circular(ConsoleTokens.radiusMd),
         onTap: open,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  repo.private ? Icons.lock_outline : Icons.code,
-                  size: 18,
-                  color: _sky,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    repo.private ? Icons.lock_outline : Icons.code,
+                    size: 16,
+                    color: ConsoleTokens.textSecondary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      repo.fullName,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  if (live)
+                    const ConsoleBadge('LIVE', ConsoleTokens.live, pulse: true),
+                  const SizedBox(width: 4),
+                  const Icon(
+                    Icons.chevron_right,
+                    size: 18,
+                    color: ConsoleTokens.textMuted,
+                  ),
+                ],
+              ),
+              if (repo.description?.isNotEmpty == true)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
                   child: Text(
-                    repo.fullName,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                    repo.description!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: ConsoleTokens.bodyMuted,
                   ),
                 ),
-                const Icon(Icons.chevron_right, size: 20),
-              ],
-            ),
-            if (repo.description?.isNotEmpty == true)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  repo.description!,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: _mutedStyle,
+              const SizedBox(height: 8),
+              Text(
+                [
+                  repo.language ?? 'No language',
+                  repo.private ? 'Private' : 'Public',
+                  repo.branch,
+                  '${repo.sizeKiB} KiB',
+                  if (repo.updatedAt != null)
+                    repo.updatedAt!.toLocal().toString().split(' ').first,
+                  if (!live && deployed.isNotEmpty) 'Saved',
+                ].join(' · '),
+                style: ConsoleTokens.mono.copyWith(
+                  color: ConsoleTokens.textMuted,
+                  fontSize: 11,
                 ),
               ),
-            const SizedBox(height: 9),
-            Text(
-              [
-                repo.language ?? 'No language',
-                repo.private ? 'Private' : 'Public',
-                repo.branch,
-                '${repo.sizeKiB} KiB',
-                if (repo.updatedAt != null)
-                  repo.updatedAt!.toLocal().toString().split(' ').first,
-                if (live) 'Hosting' else if (deployed.isNotEmpty) 'Saved',
-              ].join(' · '),
-              style: _mono.copyWith(color: _muted, fontSize: 11),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -541,22 +858,23 @@ class _ConfigureState extends State<_Configure> {
       child: Form(
         key: _form,
         child: ListView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(16),
           children: [
             _Heading(
               widget.repo.fullName,
-              'DePloyee detects a static site or prebuilt frontend from the selected commit.',
+              'DePloyee pins an exact commit SHA and detects static or Docker runtime automatically.',
             ),
-            const SizedBox(height: 19),
-            _Panel(
+            const SizedBox(height: 16),
+            ConsoleCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const _Section('Source'),
+                  const ConsoleSectionHeader('Source'),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: branch,
                     isExpanded: true,
+                    dropdownColor: ConsoleTokens.elevated,
                     items: _branches
                         .map(
                           (value) => DropdownMenuItem(
@@ -584,21 +902,38 @@ class _ConfigureState extends State<_Configure> {
                       ),
                     ),
                   if (_error != null)
-                    Text(_error!, style: const TextStyle(color: _amber)),
+                    Text(
+                      _error!,
+                      style: const TextStyle(color: ConsoleTokens.booting),
+                    ),
                   const SizedBox(height: 12),
-                  const _Section('Deployment type'),
-                  const SizedBox(height: 6),
-                  Text(
-                    _commitSha == null
-                        ? _detectReason
-                        : '$_detectReason · Commit ${_commitSha!.substring(0, 8)}',
-                    style: _mono.copyWith(color: _muted, fontSize: 12),
-                  ),
-                  if (_detecting) const LinearProgressIndicator(),
+                  const ConsoleSectionHeader('Deployment type'),
                   const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      ConsoleChip(_detectReason),
+                      if (_commitSha != null)
+                        ConsoleChip(
+                          _commitSha!.substring(0, 8),
+                          icon: Icons.commit,
+                          color: ConsoleTokens.live,
+                        ),
+                    ],
+                  ),
+                  if (_detecting) ...[
+                    const SizedBox(height: 8),
+                    const LinearProgressIndicator(),
+                  ],
+                  const SizedBox(height: 10),
                   SegmentedButton<String>(
                     segments: const [
-                      ButtonSegment(value: 'static', label: Text('Static site')),
+                      ButtonSegment(
+                        value: 'static',
+                        label: Text('Static site'),
+                      ),
                       ButtonSegment(
                         value: 'backend',
                         label: Text('Docker backend'),
@@ -609,51 +944,55 @@ class _ConfigureState extends State<_Configure> {
                         setState(() => _deployKind = selection.single),
                   ),
                   if (_deployKind == 'static') ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
                     TextFormField(
-                    controller: _root,
-                    autocorrect: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Hosting directory',
-                      hintText: 'Automatic',
-                      helperText: 'Relative path, e.g. dist or docs',
+                      controller: _root,
+                      autocorrect: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Hosting directory',
+                        hintText: 'Automatic',
+                        helperText: 'Relative path, e.g. dist or docs',
+                      ),
+                      validator: (value) {
+                        if (value == null || value.trim().isEmpty) return null;
+                        try {
+                          FrameworkDetector.validateRoot(value);
+                          return null;
+                        } on FormatException catch (error) {
+                          return error.message;
+                        }
+                      },
                     ),
-                    validator: (value) {
-                      if (value == null || value.trim().isEmpty) return null;
-                      try {
-                        FrameworkDetector.validateRoot(value);
-                        return null;
-                      } on FormatException catch (error) {
-                        return error.message;
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: 'auto',
-                    isExpanded: true,
-                    items: const [
-                      DropdownMenuItem(value: 'auto', child: Text('Automatic')),
-                      DropdownMenuItem(value: 'on', child: Text('Enable')),
-                      DropdownMenuItem(value: 'off', child: Text('Disable')),
-                    ],
-                    onChanged: (value) =>
-                        _spa = value == 'auto' ? null : value == 'on',
-                    decoration: const InputDecoration(
-                      labelText: 'SPA fallback',
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: 'auto',
+                      isExpanded: true,
+                      dropdownColor: ConsoleTokens.elevated,
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'auto',
+                          child: Text('Automatic'),
+                        ),
+                        DropdownMenuItem(value: 'on', child: Text('Enable')),
+                        DropdownMenuItem(value: 'off', child: Text('Disable')),
+                      ],
+                      onChanged: (value) =>
+                          _spa = value == 'auto' ? null : value == 'on',
+                      decoration: const InputDecoration(
+                        labelText: 'SPA fallback',
+                      ),
                     ),
-                  ),
                   ],
                 ],
               ),
             ),
             if (_deployKind == 'static') ...[
               const SizedBox(height: 12),
-              _Panel(
+              ConsoleCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const _Section('Network'),
+                    const ConsoleSectionHeader('Network'),
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _port,
@@ -687,18 +1026,24 @@ class _ConfigureState extends State<_Configure> {
                   ],
                 ),
               ),
-              const SizedBox(height: 17),
-              FilledButton.icon(
-                onPressed: _submitting ? null : _submit,
-                icon: const Icon(Icons.arrow_upward),
-                label: const Text('Deploy'),
+              const SizedBox(height: 16),
+              TactilePress(
+                onTap: _submitting ? null : _submit,
+                child: FilledButton.icon(
+                  onPressed: _submitting ? null : _submit,
+                  icon: const Icon(Icons.arrow_upward, size: 16),
+                  label: const Text('Deploy'),
+                ),
               ),
             ] else ...[
-              const SizedBox(height: 17),
-              FilledButton.icon(
-                onPressed: _detecting ? null : _openBackend,
-                icon: const Icon(Icons.dns_outlined),
-                label: const Text('Continue to Docker deploy'),
+              const SizedBox(height: 16),
+              TactilePress(
+                onTap: _detecting ? null : _openBackend,
+                child: FilledButton.icon(
+                  onPressed: _detecting ? null : _openBackend,
+                  icon: const Icon(Icons.dns_outlined, size: 16),
+                  label: const Text('Continue to Docker deploy'),
+                ),
               ),
             ],
           ],
@@ -768,14 +1113,14 @@ class _GitHubSetupState extends State<_GitHubSetup> {
     appBar: AppBar(title: const Text('Connect GitHub')),
     body: SafeArea(
       child: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(16),
         children: [
           const _Heading(
             'GitHub device sign-in',
             'Authorize in your browser, then return to DePloyee.',
           ),
-          const SizedBox(height: 20),
-          _Panel(
+          const SizedBox(height: 16),
+          ConsoleCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -787,18 +1132,21 @@ class _GitHubSetupState extends State<_GitHubSetup> {
                     labelText: 'GitHub App client ID',
                   ),
                 ),
-                TextButton(
-                  onPressed: () => _open(
-                    context,
-                    Uri.https('github.com', '/settings/developers'),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => _open(
+                      context,
+                      Uri.https('github.com', '/settings/developers'),
+                    ),
+                    child: const Text('Open GitHub developer settings'),
                   ),
-                  child: const Text('Open GitHub developer settings'),
                 ),
                 const Text(
                   'Install your GitHub App on the repositories you want to deploy. Read-only Contents access is sufficient.',
-                  style: _mutedStyle,
+                  style: ConsoleTokens.bodyMuted,
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 FilledButton(
                   onPressed: _waiting ? null : _begin,
                   child: const Text('Continue with GitHub'),
@@ -808,22 +1156,23 @@ class _GitHubSetupState extends State<_GitHubSetup> {
           ),
           if (_waiting && _code == null)
             const Padding(
-              padding: EdgeInsets.only(top: 16),
+              padding: EdgeInsets.only(top: 14),
               child: LinearProgressIndicator(),
             ),
           if (_code case final code?) ...[
             const SizedBox(height: 14),
-            _Panel(
+            ConsoleCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
                     code.userCode,
                     textAlign: TextAlign.center,
-                    style: _mono.copyWith(
-                      fontSize: 28,
+                    style: ConsoleTokens.mono.copyWith(
+                      fontSize: 26,
                       letterSpacing: 4,
-                      color: _sky,
+                      fontWeight: FontWeight.w700,
+                      color: ConsoleTokens.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -836,9 +1185,10 @@ class _GitHubSetupState extends State<_GitHubSetup> {
                         _message(context, 'Device code copied.');
                       }
                     }),
-                    icon: const Icon(Icons.copy),
+                    icon: const Icon(Icons.copy, size: 16),
                     label: const Text('Copy code'),
                   ),
+                  const SizedBox(height: 8),
                   FilledButton(
                     onPressed: () => _open(context, code.verificationUrl),
                     child: const Text('Open GitHub'),
@@ -862,7 +1212,10 @@ class _GitHubSetupState extends State<_GitHubSetup> {
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(top: 14),
-              child: Text(_error!, style: const TextStyle(color: _amber)),
+              child: Text(
+                _error!,
+                style: const TextStyle(color: ConsoleTokens.booting),
+              ),
             ),
         ],
       ),
