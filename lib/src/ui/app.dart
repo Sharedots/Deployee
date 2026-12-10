@@ -130,8 +130,14 @@ class _HomeState extends State<_Home> {
   Future<void> _connect() async {
     final changed = await Navigator.of(
       context,
-    ).push<bool>(MaterialPageRoute(builder: (_) => _GitHubSetup(engine.auth)));
+    ).push<bool>(ConsolePageRoute(builder: (_) => _GitHubSetup(engine.auth)));
     if (changed == true && mounted) setState(() => accountError = null);
+  }
+
+  void _openBackend() {
+    Navigator.of(context).push<void>(
+      ConsolePageRoute(builder: (_) => _BackendScreen(engine: engine)),
+    );
   }
 
   Future<void> _logout() async {
@@ -212,13 +218,33 @@ class _HomeState extends State<_Home> {
                       const SizedBox(width: 6),
                     ],
                     if (profile != null) ...[
-                      ConsoleChip('@${profile['login']}'),
+                      InkWell(
+                        onTap: () => _select(4),
+                        borderRadius: BorderRadius.circular(
+                          ConsoleTokens.radiusSm,
+                        ),
+                        child: ConsoleChip('@${profile['login']}'),
+                      ),
                       const SizedBox(width: 6),
                     ],
-                    ConsoleBadge(
-                      hosting ? 'Hosting' : 'Standby',
-                      hosting ? ConsoleTokens.live : ConsoleTokens.textMuted,
-                      pulse: hosting,
+                    InkWell(
+                      onTap: _openBackend,
+                      borderRadius: BorderRadius.circular(
+                        ConsoleTokens.radiusSm,
+                      ),
+                      child: const ConsoleChip('Docker'),
+                    ),
+                    const SizedBox(width: 6),
+                    InkWell(
+                      onTap: () => _select(1),
+                      borderRadius: BorderRadius.circular(
+                        ConsoleTokens.radiusSm,
+                      ),
+                      child: ConsoleBadge(
+                        hosting ? 'Hosting' : 'Standby',
+                        hosting ? ConsoleTokens.live : ConsoleTokens.textMuted,
+                        pulse: hosting,
+                      ),
                     ),
                   ],
                 );
@@ -229,16 +255,31 @@ class _HomeState extends State<_Home> {
             child: IndexedStack(
               index: _tab,
               children: [
-                _Overview(
-                  engine,
-                  () => _select(2),
-                  () => _select(1),
-                  () => _select(4),
+                TabMotionWrapper(
+                  active: _tab == 0,
+                  child: _Overview(
+                    engine,
+                    () => _select(2),
+                    () => _select(1),
+                    () => _select(4),
+                  ),
                 ),
-                _Projects(engine, () => _select(2)),
-                _DeployScreen(engine, _connect),
-                _Activity(engine),
-                _Settings(engine, _connect, _logout, accountError),
+                TabMotionWrapper(
+                  active: _tab == 1,
+                  child: _Projects(engine, () => _select(2), _openBackend),
+                ),
+                TabMotionWrapper(
+                  active: _tab == 2,
+                  child: _DeployScreen(engine, _connect),
+                ),
+                TabMotionWrapper(
+                  active: _tab == 3,
+                  child: _Activity(engine),
+                ),
+                TabMotionWrapper(
+                  active: _tab == 4,
+                  child: _Settings(engine, _connect, _logout, accountError),
+                ),
               ],
             ),
           ),
@@ -247,25 +288,50 @@ class _HomeState extends State<_Home> {
     ),
     bottomNavigationBar: SafeArea(
       top: false,
-      child: Container(
-        decoration: const BoxDecoration(
-          color: ConsoleTokens.surface,
-          border: Border(top: BorderSide(color: ConsoleTokens.divider)),
-        ),
-        child: Row(
-          children: [
-            _nav(0, Icons.space_dashboard_outlined, 'Overview'),
-            _nav(1, Icons.layers_outlined, 'Projects'),
-            _nav(2, Icons.arrow_upward_rounded, 'Deploy'),
-            _nav(3, Icons.terminal_outlined, 'Activity'),
-            _nav(4, Icons.tune_rounded, 'Settings'),
-          ],
-        ),
+      child: ListenableBuilder(
+        listenable: engine,
+        builder: (_, _) {
+          final liveCount = engine.sites.length;
+          final activeJobs = engine.projects.any(
+            (p) => engine.job(p)?.finished == false,
+          );
+          return Container(
+            decoration: const BoxDecoration(
+              color: ConsoleTokens.surface,
+              border: Border(top: BorderSide(color: ConsoleTokens.divider)),
+            ),
+            child: Row(
+              children: [
+                _nav(0, Icons.space_dashboard_outlined, 'Overview'),
+                _nav(
+                  1,
+                  Icons.layers_outlined,
+                  'Projects',
+                  badgeCount: liveCount,
+                ),
+                _nav(2, Icons.arrow_upward_rounded, 'Deploy'),
+                _nav(
+                  3,
+                  Icons.terminal_outlined,
+                  'Activity',
+                  showDot: activeJobs,
+                ),
+                _nav(4, Icons.tune_rounded, 'Settings'),
+              ],
+            ),
+          );
+        },
       ),
     ),
   );
 
-  Widget _nav(int index, IconData icon, String title) {
+  Widget _nav(
+    int index,
+    IconData icon,
+    String title, {
+    int badgeCount = 0,
+    bool showDot = false,
+  }) {
     final selected = _tab == index;
     final height = max(
       62.0,
@@ -282,29 +348,74 @@ class _HomeState extends State<_Home> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                AnimatedContainer(
-                  duration: ConsoleTokens.motion(context, 160),
-                  curve: Curves.easeOutCubic,
-                  width: selected ? 42 : 34,
-                  height: 26,
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? ConsoleTokens.textPrimary
-                        : index == 2
-                        ? ConsoleTokens.elevated
-                        : Colors.transparent,
-                    border: index == 2 && !selected
-                        ? Border.all(color: ConsoleTokens.borderStrong)
-                        : null,
-                    borderRadius: BorderRadius.circular(ConsoleTokens.radiusSm),
-                  ),
-                  child: Icon(
-                    icon,
-                    size: 17,
-                    color: selected
-                        ? ConsoleTokens.canvas
-                        : ConsoleTokens.textSecondary,
-                  ),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    AnimatedContainer(
+                      duration: ConsoleTokens.motion(context, 160),
+                      curve: Curves.easeOutCubic,
+                      width: selected ? 42 : 34,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? ConsoleTokens.textPrimary
+                            : index == 2
+                            ? ConsoleTokens.elevated
+                            : Colors.transparent,
+                        border: index == 2 && !selected
+                            ? Border.all(color: ConsoleTokens.borderStrong)
+                            : null,
+                        borderRadius: BorderRadius.circular(
+                          ConsoleTokens.radiusSm,
+                        ),
+                      ),
+                      child: Icon(
+                        icon,
+                        size: 17,
+                        color: selected
+                            ? ConsoleTokens.canvas
+                            : ConsoleTokens.textSecondary,
+                      ),
+                    ),
+                    if (badgeCount > 0)
+                      Positioned(
+                        right: -4,
+                        top: -3,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: ConsoleTokens.live,
+                            borderRadius: BorderRadius.circular(
+                              ConsoleTokens.radiusSm,
+                            ),
+                          ),
+                          child: Text(
+                            '$badgeCount',
+                            style: const TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                              color: ConsoleTokens.canvas,
+                            ),
+                          ),
+                        ),
+                      )
+                    else if (showDot)
+                      Positioned(
+                        right: -2,
+                        top: -2,
+                        child: Container(
+                          width: 7,
+                          height: 7,
+                          decoration: const BoxDecoration(
+                            color: ConsoleTokens.booting,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 4),
                 Text(

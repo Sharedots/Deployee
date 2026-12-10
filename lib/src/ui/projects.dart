@@ -19,21 +19,45 @@ Color _projectColor(String state) => switch (state) {
 };
 
 class _Projects extends StatelessWidget {
-  const _Projects(this.engine, this.deploy);
+  const _Projects(this.engine, this.deploy, this.openBackend);
   final DeploymentEngine engine;
   final VoidCallback deploy;
+  final VoidCallback openBackend;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: engine,
-    builder: (_, _) => ListView(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
-      children: [
-        const _Heading(
-          'Projects',
-          'Manage websites and saved revisions on this device.',
-        ),
-        const SizedBox(height: 16),
+    builder: (_, _) {
+      final liveCount = engine.sites.length;
+      final totalCount = engine.projects.length;
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+        children: [
+          const _Heading(
+            'Projects',
+            'Manage websites and saved revisions on this device.',
+          ),
+          if (totalCount > 0) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                ConsoleBadge(
+                  '$liveCount live',
+                  liveCount > 0 ? ConsoleTokens.live : ConsoleTokens.textMuted,
+                  pulse: liveCount > 0,
+                ),
+                const SizedBox(width: 8),
+                ConsoleChip('$totalCount total'),
+                const Spacer(),
+                OutlinedButton.icon(
+                  onPressed: openBackend,
+                  icon: const Icon(Icons.dns_outlined, size: 15),
+                  label: const Text('Docker VM'),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 16),
         if (engine.projects.isEmpty)
           ConsoleCard(
             child: Column(
@@ -63,7 +87,8 @@ class _Projects extends StatelessWidget {
             ),
           ),
       ],
-    ),
+    );
+    },
   );
 }
 
@@ -88,7 +113,7 @@ class _ProjectRow extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(ConsoleTokens.radiusMd),
         onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
+          ConsolePageRoute<void>(
             builder: (_) => _ProjectDetails(engine, project),
           ),
         ),

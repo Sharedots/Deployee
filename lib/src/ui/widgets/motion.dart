@@ -205,3 +205,59 @@ class StaggeredReveal extends StatelessWidget {
     );
   }
 }
+
+/// Crisp, boxy horizontal slide + fade route transition for console sub-screens.
+class ConsolePageRoute<T> extends PageRouteBuilder<T> {
+  ConsolePageRoute({required WidgetBuilder builder, super.settings})
+    : super(
+        transitionDuration: const Duration(milliseconds: 210),
+        reverseTransitionDuration: const Duration(milliseconds: 180),
+        pageBuilder: (context, _, _) => builder(context),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          if (MediaQuery.disableAnimationsOf(context)) return child;
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+            reverseCurve: Curves.easeInCubic,
+          );
+          return FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0.035, 0),
+                end: Offset.zero,
+              ).animate(curved),
+              child: child,
+            ),
+          );
+        },
+      );
+}
+
+/// State-preserving tab entrance motion for IndexedStack children.
+class TabMotionWrapper extends StatelessWidget {
+  const TabMotionWrapper({
+    super.key,
+    required this.active,
+    required this.child,
+  });
+
+  final bool active;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = ConsoleTokens.motion(context, 180);
+    return AnimatedOpacity(
+      opacity: active ? 1.0 : 0.0,
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      child: AnimatedSlide(
+        offset: active ? Offset.zero : const Offset(0, 0.012),
+        duration: duration,
+        curve: Curves.easeOutCubic,
+        child: child,
+      ),
+    );
+  }
+}

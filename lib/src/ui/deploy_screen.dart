@@ -115,7 +115,7 @@ class _DeployScreenState extends State<_DeployScreen> {
   Future<void> _configure(Repository repo) async {
     await Navigator.of(
       context,
-    ).push(MaterialPageRoute<void>(builder: (_) => _Configure(engine, repo)));
+    ).push(ConsolePageRoute<void>(builder: (_) => _Configure(engine, repo)));
   }
 
   void _openImageBackend() {
@@ -126,7 +126,7 @@ class _DeployScreenState extends State<_DeployScreen> {
     }
     setState(() => _error = null);
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      ConsolePageRoute<void>(
         builder: (_) => _BackendScreen(
           engine: engine,
           initialImage: image,
@@ -143,7 +143,7 @@ class _DeployScreenState extends State<_DeployScreen> {
 
   void _openTemplate(Arm64Template template) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      ConsolePageRoute<void>(
         builder: (_) =>
             _BackendScreen(engine: engine, initialTemplate: template),
       ),
@@ -172,15 +172,14 @@ class _DeployScreenState extends State<_DeployScreen> {
             'Deploy static sites directly or run ARM64 Docker services on this device.',
           ),
           const SizedBox(height: 16),
-          ConsoleCard(
-            padding: EdgeInsets.zero,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(ConsoleTokens.radiusMd),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => _BackendScreen(engine: engine),
-                ),
+          TactilePress(
+            onTap: () => Navigator.of(context).push(
+              ConsolePageRoute<void>(
+                builder: (_) => _BackendScreen(engine: engine),
               ),
+            ),
+            child: ConsoleCard(
+              padding: EdgeInsets.zero,
               child: const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 child: Row(
