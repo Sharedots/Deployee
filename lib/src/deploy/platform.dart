@@ -14,37 +14,56 @@ class VmRuntimeStatus {
     required this.availableStorageBytes,
     required this.state,
     required this.stage,
+    this.phase = 'stopped',
     required this.downloadBytes,
     required this.downloadedBytes,
+    this.speedBytesPerSec = 0,
     required this.requiredStorageBytes,
     required this.managementPort,
     required this.workloadPort,
     this.lastError,
+    this.errorCode,
     required this.killedUnexpectedly,
     this.consoleTail = '',
   });
 
-  factory VmRuntimeStatus.fromMap(Map<Object?, Object?> map) => VmRuntimeStatus(
-    supported: map['supported'] == true,
-    reason: map['reason'] as String?,
-    arch: (map['arch'] as String?) ?? 'unknown',
-    qemuBinaryReady: map['qemuBinaryReady'] == true,
-    kvmAvailable: map['kvmAvailable'] == true,
-    payloadInstalled: map['payloadInstalled'] == true,
-    payloadVersion: map['payloadVersion'] as String?,
-    availableStorageBytes: (map['availableStorageBytes'] as num?)?.toInt() ?? 0,
-    state: (map['state'] as String?) ?? 'stopped',
-    stage: (map['stage'] as String?) ?? 'Stopped',
-    downloadBytes: (map['downloadBytes'] as num?)?.toInt() ?? 160 * 1024 * 1024,
-    downloadedBytes: (map['downloadedBytes'] as num?)?.toInt() ?? 0,
-    requiredStorageBytes:
-        (map['requiredStorageBytes'] as num?)?.toInt() ?? 1200 * 1024 * 1024,
-    managementPort: (map['managementPort'] as num?)?.toInt() ?? 9731,
-    workloadPort: (map['workloadPort'] as num?)?.toInt() ?? 18080,
-    lastError: map['lastError'] as String?,
-    killedUnexpectedly: map['killedUnexpectedly'] == true,
-    consoleTail: (map['consoleTail'] as String?) ?? '',
-  );
+  factory VmRuntimeStatus.fromMap(Map<Object?, Object?> map) {
+    final total =
+        (map['totalBytes'] as num?)?.toInt() ??
+        (map['downloadBytes'] as num?)?.toInt() ??
+        160 * 1024 * 1024;
+    final downloaded =
+        (map['bytesDownloaded'] as num?)?.toInt() ??
+        (map['downloadedBytes'] as num?)?.toInt() ??
+        0;
+    final state = (map['state'] as String?) ?? 'stopped';
+    final phase = (map['phase'] as String?) ?? state;
+    return VmRuntimeStatus(
+      supported: map['supported'] == true,
+      reason: map['reason'] as String?,
+      arch: (map['arch'] as String?) ?? 'unknown',
+      qemuBinaryReady: map['qemuBinaryReady'] == true,
+      kvmAvailable: map['kvmAvailable'] == true,
+      payloadInstalled: map['payloadInstalled'] == true,
+      payloadVersion: map['payloadVersion'] as String?,
+      availableStorageBytes:
+          (map['availableStorageBytes'] as num?)?.toInt() ?? 0,
+      state: state,
+      stage: (map['stage'] as String?) ?? 'Stopped',
+      phase: phase,
+      downloadBytes: total,
+      downloadedBytes: downloaded,
+      speedBytesPerSec: (map['speedBytesPerSec'] as num?)?.toInt() ?? 0,
+      requiredStorageBytes:
+          (map['requiredStorageBytes'] as num?)?.toInt() ?? 1200 * 1024 * 1024,
+      managementPort: (map['managementPort'] as num?)?.toInt() ?? 9731,
+      workloadPort: (map['workloadPort'] as num?)?.toInt() ?? 18080,
+      lastError: map['lastError'] as String?,
+      errorCode: map['errorCode'] as String?,
+      killedUnexpectedly: map['killedUnexpectedly'] == true,
+      consoleTail: (map['consoleTail'] as String?) ?? '',
+    );
+  }
 
   final bool supported;
   final String? reason;
@@ -56,14 +75,20 @@ class VmRuntimeStatus {
   final int availableStorageBytes;
   final String state;
   final String stage;
+  final String phase;
   final int downloadBytes;
   final int downloadedBytes;
+  final int speedBytesPerSec;
   final int requiredStorageBytes;
   final int managementPort;
   final int workloadPort;
   final String? lastError;
+  final String? errorCode;
   final bool killedUnexpectedly;
   final String consoleTail;
+
+  int get bytesDownloaded => downloadedBytes;
+  int get totalBytes => downloadBytes;
 
   bool get isRunning => state == 'running';
   bool get isBooting => state == 'booting';
@@ -79,6 +104,8 @@ class HostPlatform {
     defaultValue:
         'https://github.com/deployee-app/deployee-runtime/releases/latest/download/manifest.json',
   );
+
+  static const localManifestUrl = 'http://127.0.0.1:18787/manifest.json';
 
   Future<String> documentsDirectory() async =>
       (await channel.invokeMethod<String>('documentsDirectory'))!;
@@ -111,6 +138,9 @@ class HostPlatform {
   Future<void> batterySettings() =>
       channel.invokeMethod<void>('batterySettings');
   Future<void> powerSettings() => channel.invokeMethod<void>('powerSettings');
+
+  Future<void> requestIgnoreBatteryOptimization() =>
+      channel.invokeMethod<void>('requestIgnoreBatteryOptimization');
 
   Future<VmRuntimeStatus> vmStatus() async {
     final raw = await channel.invokeMapMethod<Object?, Object?>('vmStatus');

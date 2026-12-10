@@ -127,6 +127,24 @@ internal class HostRuntime(private val context: Context) {
                         }
                         result.success(null)
                     }
+                    "requestIgnoreBatteryOptimization" -> {
+                        val screen = activity.get() ?: error("No visible activity.")
+                        val direct = Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            android.net.Uri.parse("package:" + context.packageName),
+                        )
+                        try {
+                            screen.startActivity(direct)
+                        } catch (_: Exception) {
+                            try {
+                                screen.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                screen.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    android.net.Uri.parse("package:" + context.packageName)))
+                            }
+                        }
+                        result.success(null)
+                    }
                     "share" -> {
                         val screen = activity.get() ?: error("No visible activity.")
                         screen.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {

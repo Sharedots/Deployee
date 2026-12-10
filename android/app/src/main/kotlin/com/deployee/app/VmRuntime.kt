@@ -76,6 +76,18 @@ internal class VmRuntime(
         private set
 
     @Volatile
+    var errorCode: String? = null
+        private set
+
+    @Volatile
+    var phase: String = "stopped"
+        private set
+
+    @Volatile
+    var speedBytesPerSec: Long = 0L
+        private set
+
+    @Volatile
     var downloadBytes: Long = DOWNLOAD_FALLBACK_BYTES
         private set
 
@@ -106,6 +118,8 @@ internal class VmRuntime(
             killedUnexpectedly = true
             prefs.edit().putBoolean("desired_running", false).apply()
             stageMessage = "Stopped unexpectedly by Android"
+            phase = "error"
+            errorCode = "vm_killed"
         }
         loadInstalledMetadata()
     }
@@ -171,13 +185,18 @@ internal class VmRuntime(
             "payloadVersion" to installedVersion(),
             "availableStorageBytes" to availableBytes,
             "state" to state.name.lowercase(),
+            "phase" to phase,
             "stage" to stageMessage,
             "downloadBytes" to downloadBytes,
+            "totalBytes" to downloadBytes,
             "downloadedBytes" to downloadedBytes,
+            "bytesDownloaded" to downloadedBytes,
+            "speedBytesPerSec" to speedBytesPerSec,
             "requiredStorageBytes" to requiredStorageBytes,
             "managementPort" to MANAGEMENT_PORT,
             "workloadPort" to WORKLOAD_PORT,
             "lastError" to lastError,
+            "errorCode" to errorCode,
             "killedUnexpectedly" to killedUnexpectedly,
             "consoleTail" to synchronized(consoleLogs) { consoleLogs.joinToString("\n") },
         )
@@ -195,7 +214,10 @@ internal class VmRuntime(
         setupCancel.set(false)
         killedUnexpectedly = false
         lastError = null
+        errorCode = null
+        speedBytesPerSec = 0L
         state = VmState.DOWNLOADING
+        phase = "downloading"
         stageMessage = "Fetching signed runtime manifest"
         emitState()
 
@@ -257,11 +279,14 @@ internal class VmRuntime(
                     }
 
                     stageMessage = "Downloading $name"
+                    phase = "downloading"
                     emitState()
                     downloadWithResume(fileUrl, finalPart, expectedSize, completedBefore)
                     completedBefore += expectedSize
 
                     state = VmState.VERIFYING
+                    phase = "verifying"
+                    speedBytesPerSec = 0L
                     stageMessage = "Verifying $name"
                     emitState()
                     if (finalPart.length() != expectedSize) {
@@ -282,6 +307,7 @@ internal class VmRuntime(
 
                 stageMessage = "Activating runtime $version"
                 state = VmState.VERIFYING
+                phase = "extracting"
                 emitState()
                 activeDir.mkdirs()
                 for (name in expectedNames) {
@@ -300,11 +326,22 @@ internal class VmRuntime(
                 )
                 versionStage.deleteRecursively()
                 state = VmState.STOPPED
+                phase = "ready"
+                speedBytesPerSec = 0L
                 stageMessage = "Runtime ready ($version)"
                 emitState()
                 onDone(Result.success(status()))
             } catch (error: Exception) {
                 state = VmState.ERROR
+                phase = "error"
+                speedBytesPerSec = 0L
+                errorCode = when (error) {
+                    is LowStorageException -> "low_storage"
+                    is SecurityException -> "signature_invalid"
+                    is InterruptedException -> "cancelled"
+                    is java.io.IOException -> "network_error"
+                    else -> "vm_setup"
+                }
                 lastError = error.message ?: "Runtime setup failed."
                 stageMessage = "Setup failed"
                 emitState()
@@ -351,7 +388,9 @@ internal class VmRuntime(
         vmStopRequested.set(false)
         killedUnexpectedly = false
         lastError = null
+        errorCode = null
         state = VmState.BOOTING
+        phase = "booting"
         stageMessage = "Starting Android foreground service"
         synchronized(consoleLogs) { consoleLogs.clear() }
         emitState()
@@ -475,6 +514,7 @@ internal class VmRuntime(
                 runnerCredentials.write(pairingJson)
 
                 stageMessage = "Waiting for Docker Engine inside VM"
+                phase = "probing"
                 emitState()
 
                 val dockerDeadline = System.currentTimeMillis() + 120_000L
@@ -494,6 +534,7 @@ internal class VmRuntime(
                 }
 
                 state = VmState.RUNNING
+                phase = "ready"
                 stageMessage = "Docker VM running"
                 emitState()
                 onDone(Result.success(status()))
@@ -501,6 +542,8 @@ internal class VmRuntime(
                 Log.e("DePloyeeVm", "startVm failed: ${error.message}", error)
                 stopVmInternal(clearDesired = true)
                 state = VmState.ERROR
+                phase = "error"
+                errorCode = "vm_launch_failed"
                 lastError = error.message ?: "Failed to start Docker VM."
                 stageMessage = "Boot failed"
                 emitState()
@@ -545,6 +588,7 @@ internal class VmRuntime(
         qemuStdin = null
         if (state != VmState.ERROR) {
             state = VmState.STOPPED
+            phase = "stopped"
             stageMessage = "Stopped"
         }
         onReleaseForeground()
@@ -624,7 +668,8 @@ internal class VmRuntime(
                 else -> throw IllegalStateException("Payload download failed (HTTP $code).")
             }
             var total = existing
-            var lastEmit = 0L
+            var lastEmit = System.currentTimeMillis()
+            var bytesSinceEmit = 0L
             conn.inputStream.use { input ->
                 FileOutputStream(partFile, append).use { output ->
                     val buf = ByteArray(64 * 1024)
@@ -634,15 +679,20 @@ internal class VmRuntime(
                         if (n < 0) break
                         output.write(buf, 0, n)
                         total += n
+                        bytesSinceEmit += n
                         downloadedBytes = completedBefore + total
                         val now = System.currentTimeMillis()
-                        if (now - lastEmit > 300) {
+                        val elapsedMs = now - lastEmit
+                        if (elapsedMs > 300) {
+                            speedBytesPerSec = (bytesSinceEmit * 1000L) / elapsedMs.coerceAtLeast(1L)
+                            bytesSinceEmit = 0L
                             lastEmit = now
                             emitState()
                         }
                     }
                 }
             }
+            speedBytesPerSec = 0L
             downloadedBytes = completedBefore + total
             emitState()
         } finally {

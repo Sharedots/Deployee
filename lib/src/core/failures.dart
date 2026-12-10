@@ -94,3 +94,22 @@ class BatchOutcome {
   String get failureDetails =>
       failures.map((f) => '${f.name}: ${f.reason}').join('\n');
 }
+
+/// Scrubs GitHub tokens, Bearer headers, and explicit secrets from diagnostic text.
+String redactSecrets(String text, [Iterable<String?> secrets = const []]) {
+  var result = text;
+  for (final secret in secrets) {
+    if (secret != null && secret.isNotEmpty) {
+      result = result.replaceAll(secret, '[REDACTED]');
+    }
+  }
+  result = result.replaceAll(
+    RegExp(r'(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}', caseSensitive: false),
+    r'$1[REDACTED]',
+  );
+  result = result.replaceAll(
+    RegExp(r'\b(gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,})'),
+    '[REDACTED]',
+  );
+  return result;
+}

@@ -35,6 +35,19 @@ MAX_IMPORT_ZIP_BYTES = 64 * 1024 * 1024
 MAX_IMPORT_EXTRACTED_BYTES = 192 * 1024 * 1024
 MAX_IMPORT_FILE_BYTES = 48 * 1024 * 1024
 
+_SECRET_PATTERNS = (
+    re.compile(r'(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}', re.IGNORECASE),
+    re.compile(r'\b(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,})'),
+)
+
+
+def redact_secrets(text):
+    if not text:
+        return text
+    text = _SECRET_PATTERNS[0].sub(r'\1[REDACTED]', text)
+    text = _SECRET_PATTERNS[1].sub('[REDACTED]', text)
+    return text
+
 
 class MobileRunner:
     def __init__(self, repo, state, env_file=None, project_name=None):
@@ -109,8 +122,24 @@ class MobileRunner:
 
     def status(self):
         releases = runner.read_state(self.state / 'releases.json')
+        active = releases.get('active')
+        container_stats = None
+        if active and active.get('container'):
+            try:
+                res = subprocess.run(
+                    ['docker', 'stats', '--no-stream', '--format', '{{.CPUPerc}}|{{.MemUsage}}', active['container']],
+                    capture_output=True, text=True, timeout=3,
+                )
+                if res.returncode == 0 and '|' in res.stdout:
+                    cpu, mem = res.stdout.strip().split('|', 1)
+                    container_stats = {'cpu_percent': cpu.strip(), 'memory_usage': mem.strip()}
+            except (OSError, subprocess.SubprocessError):
+                pass
         with self.lock:
-            return dict(project=self.project_name, **releases, job=self.job, output=''.join(self.lines)[-24000:])
+            payload = dict(project=self.project_name, **releases, job=self.job, output=redact_secrets(''.join(self.lines)[-24000:]))
+            if container_stats is not None:
+                payload['container_stats'] = container_stats
+            return payload
 
     def logs(self):
         active = runner.read_state(self.state / 'releases.json').get('active')
@@ -121,7 +150,7 @@ class MobileRunner:
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8',
             errors='replace', timeout=8,
         )
-        return result.stdout[-24000:]
+        return redact_secrets(result.stdout[-24000:])
 
     def stop_active(self):
         with runner.lock_state_or_none(self.state) if hasattr(runner, 'lock_state_or_none') else runner.locked_state(self.state) as file:
@@ -171,7 +200,7 @@ class MobileRunner:
                 ) as process:
                     for chunk in iter(lambda: process.stdout.readline(4096), ''):
                         with self.lock:
-                            self.lines.append(chunk)
+                            self.lines.append(redact_secrets(chunk))
                     success = process.wait() == 0
         except OSError as error:
             with self.lock:
