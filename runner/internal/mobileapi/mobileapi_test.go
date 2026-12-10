@@ -654,3 +654,67 @@ func (f *fakeTunnelProc) Wait() error {
 	return f.ctx.Err()
 }
 func (f *fakeTunnelProc) Kill() error { return nil }
+
+func TestZipImportRejectsPathTraversal(t *testing.T) {
+	t.Parallel()
+	dest := t.TempDir()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create("../../etc/evil")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte("pwn"))
+	_ = zw.Close()
+
+	if err := SafeExtractZip(buf.Bytes(), dest); err == nil {
+		t.Fatal("expected zip-slip path traversal to fail")
+	}
+	if _, statErr := os.Stat(filepath.Join(filepath.Dir(dest), "evil")); !os.IsNotExist(statErr) {
+		t.Fatal("traversal wrote outside destination")
+	}
+}
+
+func TestConcurrentMobileAPIStatusAndLogs(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	state := filepath.Join(root, "state")
+	projects := filepath.Join(root, "projects")
+	token, _ := PairingCode(state)
+	pm := NewProjectManager(projects, state, "", 18080)
+	tm := tunnel.NewManager("/usr/local/bin/cloudflared")
+	srv := httptest.NewServer(NewAPIHandlerWithTunnel(nil, token, pm, tm))
+	defer srv.Close()
+
+	errCh := make(chan error, 16)
+	for i := 0; i < 8; i++ {
+		go func() {
+			r := apiDo(t, srv.URL+"/v1/status", http.MethodGet, token, nil)
+			defer r.Body.Close()
+			if r.StatusCode != http.StatusOK {
+				errCh <- fmt.Errorf("status code %d", r.StatusCode)
+				return
+			}
+			errCh <- nil
+		}()
+		go func() {
+			r := apiDo(t, srv.URL+"/v1/tunnel/status", http.MethodGet, token, nil)
+			defer r.Body.Close()
+			if r.StatusCode != http.StatusOK {
+				errCh <- fmt.Errorf("tunnel status code %d", r.StatusCode)
+				return
+			}
+			scrubbed := RedactSecrets("TUNNEL_TOKEN=secret-should-redact-1234567890")
+			if strings.Contains(scrubbed, "secret-should-redact") {
+				errCh <- fmt.Errorf("token leaked after RedactSecrets: %q", scrubbed)
+				return
+			}
+			errCh <- nil
+		}()
+	}
+	for i := 0; i < 16; i++ {
+		if err := <-errCh; err != nil {
+			t.Fatal(err)
+		}
+	}
+}

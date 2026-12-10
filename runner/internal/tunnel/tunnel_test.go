@@ -27,6 +27,7 @@ func (f *fakeProcess) Kill() error {
 }
 
 func TestQuickTunnelParsesURLAndVerifiesAndStops(t *testing.T) {
+	t.Parallel()
 	mgr := NewManager("/usr/local/bin/cloudflared")
 	mgr.VerifyURL = func(_ context.Context, rawURL string) bool {
 		return rawURL == "https://bright-forest-1234.trycloudflare.com"
@@ -171,6 +172,7 @@ func TestAutoReconnectRestartsOnUnexpectedExit(t *testing.T) {
 }
 
 func TestTunnelValidationRejectsInvalidInputs(t *testing.T) {
+	t.Parallel()
 	mgr := NewManager("/usr/local/bin/cloudflared")
 	cases := []struct {
 		port int
@@ -186,5 +188,57 @@ func TestTunnelValidationRejectsInvalidInputs(t *testing.T) {
 		if _, err := mgr.Start(tc.port, tc.opts); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("case (%d, %+v): expected %q, got %v", tc.port, tc.opts, tc.want, err)
 		}
+	}
+}
+
+func TestTunnelConcurrentStartStopAndStatus(t *testing.T) {
+	t.Parallel()
+	mgr := NewManager("/usr/local/bin/cloudflared")
+	mgr.VerifyURL = func(_ context.Context, _ string) bool { return true }
+	mgr.Starter = func(ctx context.Context, _ string, _ []string, _ []string) (Process, error) {
+		pr, pw := io.Pipe()
+		go func() {
+			_, _ = pw.Write([]byte("INF https://parallel-stress-7777.trycloudflare.com\n"))
+			<-ctx.Done()
+			_ = pw.Close()
+		}()
+		return &fakeProcess{
+			stderr: pr,
+			waitFn: func() error {
+				<-ctx.Done()
+				return ctx.Err()
+			},
+		}, nil
+	}
+
+	errCh := make(chan error, 12)
+	for i := 0; i < 6; i++ {
+		go func() {
+			_, err := mgr.Start(18080, StartOptions{Mode: ModeQuick})
+			if err != nil && !strings.Contains(err.Error(), "Could not start Cloudflare tunnel") {
+				errCh <- err
+				return
+			}
+			errCh <- nil
+		}()
+		go func() {
+			_ = mgr.Status()
+			_ = mgr.Stop()
+			errCh <- nil
+		}()
+	}
+	for i := 0; i < 12; i++ {
+		if err := <-errCh; err != nil {
+			t.Fatalf("concurrent tunnel op failed: %v", err)
+		}
+	}
+	// After concurrent churn, a clean Start -> Stop must still succeed deterministically.
+	st, err := mgr.Start(18080, StartOptions{Mode: ModeQuick})
+	if err != nil || !st.Enabled || st.URL == "" {
+		t.Fatalf("post-churn Start failed: err=%v status=%+v", err, st)
+	}
+	_ = mgr.Stop()
+	if st := mgr.Status(); st.Enabled && st.State == "running" {
+		t.Fatalf("expected stopped after final Stop(), got %+v", st)
 	}
 }
