@@ -10,9 +10,13 @@
 -keep class io.flutter.plugins.** { *; }
 -dontwarn io.flutter.embedding.**
 
-# The method channel target and the foreground service, both named in the
-# manifest rather than referenced from code.
+# The method channel target, runtime supervisor, and foreground service.
 -keep class com.deployee.app.MainActivity { *; }
+-keep class com.deployee.app.HostRuntime { *; }
+-keep class com.deployee.app.HostRuntime$* { *; }
+-keep class com.deployee.app.VmRuntime { *; }
+-keep class com.deployee.app.VmRuntime$* { *; }
+-keep class com.deployee.app.Credentials { *; }
 -keep class com.deployee.app.ServerForegroundService { *; }
 
 # path_provider reaches Android through JNI rather than a plugin class, and

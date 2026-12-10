@@ -1,5 +1,18 @@
 # Progress
 
+## Render-style console revamp, standalone upgrades, and release APK
+
+- Revamped the Flutter UI into a Render/Linear-inspired industrial dark console (`lib/src/ui/theme.dart` and `lib/src/ui/widgets/`): `#09090B` canvas, `#111114` 1px-bordered cards, `#18181D` inputs, `#0C0C0E` live console with wrap/copy/clear/level-coloring/`Jump to latest`, sharp `4px`–`6px` geometry, uppercase tracked section headers, `PulsingDot` with explicit ticker lifecycle, `ConsoleSwitcher`, `ConsoleDrawer`, `TactilePress`, and `PipelineStepper`.
+- Added 3-mode deployment source flow (`GitHub Repo` | `Container Image` | `Templates`) with curated 1-click ARM64 templates (`lib/src/deploy/templates.dart`: Uptime Kuma, PocketBase, n8n, Nginx / Whoami) routed through the standard digest-pinned `runtime: image` pipeline.
+- Extended `VmRuntime.kt`, `HostRuntime.kt`, and `lib/src/deploy/platform.dart` with configurable production manifest URL (`DEPLOYEE_RUNTIME_MANIFEST_URL`) + debug local override, structured progress telemetry (`phase`, `bytesDownloaded`, `totalBytes`, `speedBytesPerSec`, `errorCode`), `requestIgnoreBatteryOptimization`, and low-battery (`< 20%`) warnings.
+- Added `redactSecrets` in `lib/src/core/failures.dart` and `runner/mobile_api.py` (plus best-effort `container_stats` in `MobileRunner.status()`).
+- Updated `android/app/proguard-rules.pro` for `HostRuntime`, `VmRuntime`, `Credentials`, `ServerForegroundService`, and `MainActivity`, and built `build/app/outputs/flutter-apk/app-release.apk` (`32.3 MB`).
+- **Google Play vs. Standalone APK eligibility**:
+  - **Standalone APK (GitHub Releases / sideload)**: Ready for distribution; includes `FOREGROUND_SERVICE_SPECIAL_USE`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, and embedded `libqemu_system_aarch64.so` (16 KiB aligned, NDK r28b API 28, GPLv2 separate-process attribution in `NOTICE`).
+  - **Google Play Store**: Requires Play App Signing, Play Console justification for `FOREGROUND_SERVICE_SPECIAL_USE` (`PROPERTY_SPECIAL_USE_FGS_SUBTYPE`), and Play policy review for `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` (or using `ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS` without the direct-request permission if Play rejects the exemption).
+- Verified offline: `flutter analyze` (0 issues), **38** parallel Flutter tests (`tool/check.ps1 -Workers 5`), **22** Python runner unit tests (`python -m unittest discover -s runner/tests -p "test_*.py" -v`), and `flutter build apk --release` (`32.3 MB`).
+- Physical device re-validation on POCO X6 Pro (`SOZ9HEZ5DISG856T`) was skipped because no device was attached during this session.
+
 ## Standalone Android QEMU + Docker runtime
 
 - Built and packaged a pinned headless `qemu-system-aarch64` 9.2.1 binary (`android/app/src/main/jniLibs/arm64-v8a/libqemu_system_aarch64.so`, 33.8 MiB stripped, compiled with Android NDK r28b API 28 and 16 KiB ELF alignment `-Wl,-z,max-page-size=16384`). Documented sources, checksums, licenses, and Play eligibility notes in `NOTICE` and `docs/BUILD_QEMU.md`.

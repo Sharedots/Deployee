@@ -45,6 +45,8 @@ For standalone verification on a stock, unrooted ARM64 Android phone (no compani
 6. **Redeploy, rollback, and prebuilt image**: Deploy a second commit, verify the updated response, roll back to the first commit, and optionally test a prebuilt ARM64 registry image under **Advanced**.
 7. **Background lifecycle**: Disconnect USB, turn the screen off, and swipe DePloyee from Recents. Verify the foreground notification and backend HTTP endpoint stay live. Test **Force stop** in Android App Info, reopen DePloyee, and verify the stopped state and one-tap **Resume Docker VM**.
 
+> **Verified offline suite (latest)**: `flutter analyze` (0 issues), **38** Flutter unit/widget tests (`tool/check.ps1 -Workers 5`), **22** Python runner unit tests (`python -m unittest discover -s runner/tests -p "test_*.py" -v`), and `flutter build apk --release` (`32.3 MB`). Physical device re-validation on POCO X6 Pro (`SOZ9HEZ5DISG856T`) was skipped because no device was attached.
+
 > **Verified POCO X6 Pro (`2311DRK48I`, Android 16) results**: Signed payload setup + cold boot completed in **126.4 s** (`2 cores`, `1467 MiB RAM` reported from `/v1/resources`); `octocat/Spoon-Knife` (`d0dd1f61`) deployed via static hosting; `nginxinc/nginx-unprivileged:alpine` (`sha256:b5047b9b...`, `0.5` cores, `96 MiB` RAM) served `HTTP 200` on `127.0.0.1:18080` through Recents dismissal and screen-off sleep; failing health-check redeploy preserved the active `HTTP 200` release; `am force-stop` triggered one-tap `Resume Docker VM` on relaunch.
 
 ## Legacy external VM / Termux reference acceptance

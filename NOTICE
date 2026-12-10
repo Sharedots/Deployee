@@ -3,9 +3,11 @@ DePloyee
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 DePloyee's on-device Docker setup uses the embedded headless QEMU ARM64
-runtime (built from pinned sources via tool/qemu-android/Dockerfile):
+runtime (built from pinned sources via tool/qemu-android/Dockerfile,
+documented in docs/BUILD_QEMU.md):
 - QEMU 9.2.1 (aarch64-softmmu): GPL-2.0-only / GPL-2.0-or-later, executed in a
-  separate OS process.
+  separate OS process (libqemu_system_aarch64.so, NDK r28b API 28, 16 KiB ELF
+  alignment).
 - GLib 2.82.4: LGPL-2.1-or-later.
 - libslirp 4.8.0 and PCRE2 10.44: BSD-3-Clause.
 - pixman 0.44.2 and libffi 3.4.6: MIT.
