@@ -21,7 +21,7 @@ import threading
 from urllib.parse import parse_qs, urlparse
 import zipfile
 
-from runner import deployee_runner as runner
+from runner.legacy_python import deployee_runner as runner
 
 
 FIELDS = (
@@ -95,7 +95,7 @@ class MobileRunner:
         return self.revision_map.get(rev, rev)
 
     def args(self, action, data):
-        args = [sys.executable, '-m', 'runner.deployee_runner', '--state', str(self.state), action]
+        args = [sys.executable, '-m', 'runner.legacy_python.deployee_runner', '--state', str(self.state), action]
         if action != 'rollback':
             if not (data.get('runtime') == 'image' and not self.repo.exists()):
                 args.append(str(self.repo))

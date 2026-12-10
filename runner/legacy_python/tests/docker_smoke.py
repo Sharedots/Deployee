@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 
-from runner import deployee_runner as runner
+from runner.legacy_python import deployee_runner as runner
 
 
 def write_revision(repo, runtime, body):

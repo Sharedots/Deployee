@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from runner.deployee_runner import RunnerError, command, dockerfile, plan, snapshot
+from runner.legacy_python.deployee_runner import RunnerError, command, dockerfile, plan, snapshot
 
 
 class PlanningTest(unittest.TestCase):

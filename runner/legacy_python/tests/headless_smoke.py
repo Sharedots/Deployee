@@ -32,7 +32,7 @@ import subprocess
 from pathlib import Path
 from urllib.request import urlopen
 
-from runner.deployee_runner import read_state
+from runner.legacy_python.deployee_runner import read_state
 
 release = read_state(Path('/tmp/releases/releases.json'))['active']
 with urlopen(f"http://127.0.0.1:{release['host_port']}/", timeout=3) as response:

@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from runner import deployee_runner as dr
-from runner import mobile_api
+from runner.legacy_python import deployee_runner as dr
+from runner.legacy_python import mobile_api
 
 
 class DeepRunnerTest(unittest.TestCase):

@@ -6,7 +6,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from runner import deployee_runner as runner
+from runner.legacy_python import deployee_runner as runner
 
 
 class HealthHandler(BaseHTTPRequestHandler):

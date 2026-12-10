@@ -9,9 +9,9 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import zipfile
 
-from runner.mobile_api import MobileRunner, ProjectManager, make_server, make_workload_server, pairing_code
-from runner.tests.docker_smoke import write_revision
-from runner import deployee_runner as runner
+from runner.legacy_python.mobile_api import MobileRunner, ProjectManager, make_server, make_workload_server, pairing_code
+from runner.legacy_python.tests.docker_smoke import write_revision
+from runner.legacy_python import deployee_runner as runner
 
 
 class MobileApiTest(unittest.TestCase):

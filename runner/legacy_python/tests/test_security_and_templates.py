@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from runner import mobile_api
+from runner.legacy_python import mobile_api
 
 
 class SecurityAndTemplatesTest(unittest.TestCase):
